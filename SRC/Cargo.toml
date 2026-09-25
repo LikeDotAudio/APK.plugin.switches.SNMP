@@ -1,0 +1,29 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+
+# apkaudio-mib — a device-agnostic MIB → UI engine.
+#
+# ZERO DEPENDENCIES ON PURPOSE, AND DETACHED FROM THE WORKSPACE ON PURPOSE. This
+# is the first, reusable brick of the MIB-driven switch UI (goal set 2026-09-25):
+# it must build and test offline without touching the 35-member discovery
+# workspace's shared Cargo.lock, whose note in `discovery/SRC/Cargo.toml` warns
+# that a lockfile skew under apkaudio-contracts splits the orchestrator roster.
+# So it stands alone (`[workspace]` below detaches it) and rolls its own tiny
+# JSON writer rather than pulling serde. Making it member #36 — with the
+# apkaudio-contracts dependency and the PLAN-459.01 self test the census
+# requires — is the deliberate integration step, taken once the engine is proven.
+#
+# NOTHING HERE NAMES TRENDNET. The crate parses a MIB and emits a UI schema; the
+# device knowledge is entirely in the .mib fed to it. TEG-240WS is the first
+# fixture, not a special case.
+[package]
+name = "apkaudio-mib"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "mib-schema"
+path = "src/bin/mib-schema.rs"
+
+# Detach from any parent workspace: this crate keeps its own lockfile.
+[workspace]
