@@ -19,6 +19,7 @@
 //! A request may override the switch with `?host=` (GET) or a `host` field
 //! (POST /api/set), so one server can front several switches on one MIB.
 
+use apkaudio_mib::bridge;
 use apkaudio_mib::http::{self, Request, Response};
 use apkaudio_mib::schema::{self, Json, UiSchema};
 use apkaudio_mib::snmp::Snmp;
@@ -41,7 +42,7 @@ fn main() {
         }
     };
     let mib = apkaudio_mib::parse::parse(&src);
-    let schema: UiSchema = schema::build(&mib);
+    let schema: Arc<UiSchema> = Arc::new(schema::build(&mib));
     eprintln!(
         "switch-gui: {} — {} section(s) from {}",
         schema.module,
@@ -50,14 +51,40 @@ fn main() {
     );
     eprint!("{}", schema.outline());
 
+    let snmp = Snmp {
+        host: cfg.host.clone(),
+        ro: cfg.ro.clone(),
+        rw: cfg.rw.clone(),
+        ..Default::default()
+    };
+
+    // The bus half: broadcast discovered parameters and apply set requests.
+    // Off unless a broker is named, so the GUI runs standalone with no broker.
+    if let Some(mqtt_host) = cfg.mqtt_host.clone() {
+        bridge::spawn(
+            bridge::Config {
+                mqtt_host,
+                mqtt_port: cfg.mqtt_port,
+                prefix: cfg.prefix.clone(),
+                host_key: cfg.host.clone(),
+                poll_secs: cfg.poll_secs,
+                keepalive: 30,
+            },
+            snmp.clone(),
+            schema.clone(),
+        );
+        eprintln!(
+            "switch-gui: bus bridge on {}:{} → {}/{}/",
+            cfg.mqtt_host.as_deref().unwrap_or(""),
+            cfg.mqtt_port,
+            cfg.prefix,
+            cfg.host
+        );
+    }
+
     let app = Arc::new(App {
         schema_json: schema.to_json().to_pretty(),
-        snmp: Snmp {
-            host: cfg.host.clone(),
-            ro: cfg.ro,
-            rw: cfg.rw,
-            ..Default::default()
-        },
+        snmp,
     });
 
     eprintln!(
@@ -178,6 +205,12 @@ struct Config {
     ro: String,
     rw: String,
     bind: String,
+    /// The MQTT broker to bridge to. `None` (no `--mqtt`/`MQTT_HOST`) leaves the
+    /// bus bridge off and the GUI runs standalone.
+    mqtt_host: Option<String>,
+    mqtt_port: u16,
+    prefix: String,
+    poll_secs: u64,
 }
 
 impl Config {
@@ -194,12 +227,17 @@ impl Config {
                 .or_else(|| std::env::var(env).ok())
                 .unwrap_or_else(|| default.to_string())
         };
+        let mqtt_host = flag("--mqtt").or_else(|| std::env::var("MQTT_HOST").ok());
         Config {
             mib: pick("--mib", "MIB_FILE", ""),
             host: pick("--host", "SWITCH_HOST", "127.0.0.1"),
             ro: pick("--ro", "SNMP_RO", "public"),
             rw: pick("--rw", "SNMP_RW", "private"),
             bind: pick("--bind", "BIND", "0.0.0.0:8140"),
+            mqtt_host: mqtt_host.filter(|s| !s.trim().is_empty()),
+            mqtt_port: pick("--mqtt-port", "MQTT_PORT", "1883").parse().unwrap_or(1883),
+            prefix: pick("--prefix", "MQTT_PREFIX", "APK.audio/System/Protocols/snmp"),
+            poll_secs: pick("--poll", "POLL_SECS", "15").parse().unwrap_or(15),
         }
     }
 }

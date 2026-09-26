@@ -1,0 +1,40 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+
+# The switch-gui stack — one container, one page, one published port.
+#
+# container_name is Switch-GUI ON PURPOSE: DockTor's endpoints.sh declares a
+# `Switch-GUI` endpoint on 8140, matched by this exact name, so the console
+# shows up as `🌐 open ↗` the moment this binds. Bridge networking (not host)
+# so 8140 is a published port DockTor can link; SNMP to the switch on
+# 44.44.0.0/16 rides the host's outbound route and NAT, which is enough for
+# request/response UDP.
+services:
+  switch-gui:
+    build:
+      context: ..
+      dockerfile: Docker/Dockerfile
+    image: switch-gui:local
+    container_name: Switch-GUI
+    ports:
+      - "8140:8140"
+    environment:
+      # The switch this console fronts. Override to point at another one.
+      SWITCH_HOST: "44.44.44.155"
+      SNMP_RO: "public"
+      SNMP_RW: "private"
+      MIB_FILE: "/app/mib/TEG-240WS-MIB-v1.00.mib"
+      BIND: "0.0.0.0:8140"
+      # The bus half: broadcast every discovered parameter under
+      # APK.audio/System/Protocols/snmp/{host}/ and apply .../set writes. The
+      # broker is the bench Mosquitto on the host; a bridge container reaches it
+      # through host-gateway (below). Unset MQTT_HOST to run the GUI alone.
+      MQTT_HOST: "host.docker.internal"
+      MQTT_PORT: "1883"
+      MQTT_PREFIX: "APK.audio/System/Protocols/snmp"
+      POLL_SECS: "15"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    labels:
+      apk.audio.role: "switch-console"

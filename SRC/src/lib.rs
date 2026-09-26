@@ -29,7 +29,9 @@
 //! kept with an empty OID rather than dropped, so a partial MIB still yields a
 //! partial UI instead of nothing.
 
+pub mod bridge;
 pub mod http;
+pub mod mqtt;
 pub mod parse;
 pub mod schema;
 pub mod snmp;

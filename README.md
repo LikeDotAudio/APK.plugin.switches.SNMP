@@ -1,6 +1,13 @@
-# lib:MIB — `apkaudio-mib`
+# plugin:SNMP — `apkaudio-mib`
 
-Turn a switch's **SNMP MIB** into the **UI that configures it**. The MIB is the
+The SNMP switch plugin: everything MIB-related under one roof — the engine, the
+gateway, the GUI and the container. Turn a switch's **SNMP MIB** into the **UI
+that configures it**.
+
+> Sibling, not the same thing: `plugin:TRENDNET` (`trendnet-agent`) is the
+> headless SNMP→MQTT publisher for one vendor's switch; THIS plugin is the
+> vendor-neutral, MIB-driven configuration GUI. The plugin dir is named for the
+> protocol (SNMP), not a vendor, because any switch with a MIB plugs in here. The MIB is the
 single source of truth: feed this crate a `.mib` file and it produces a
 device-agnostic UI schema — tabs, fields and editable grids — that a front-end
 renders without ever knowing SNMP or which vendor built the box.
@@ -69,6 +76,27 @@ Config is argv → env → default: `--mib`/`MIB_FILE`, `--host`/`SWITCH_HOST`,
 A read-only widget is refused before it ever reaches the switch; a request may
 target a different switch with `?host=`, so one server fronts many switches.
 
+## The bus bridge (MQTT ↔ SNMP)
+
+Set `MQTT_HOST` and the plugin also becomes a bus citizen — two directions, one
+switch:
+
+- **Broadcast** — every `POLL_SECS` the whole device subtree is walked and each
+  parameter is published RETAINED at `APK.audio/System/Protocols/snmp/{host}/{oid}`,
+  but only when its value CHANGED (state, not a heartbeat). A `_describe` doc
+  sits at `…/{host}/_describe`.
+- **Apply** — a message on `…/{host}/{oid}/set` is a write request: the plugin
+  looks the OID up in the MIB-derived schema for its type, does the SNMP SET,
+  reads the value back and republishes the read topic, so the change lands on
+  the switch AND on the bus. A write to a read-only object is refused (an error
+  on `…/{oid}/error`) before it touches the switch.
+
+Proven live: publishing `261` to the IGMP purge-interval `…/set` changed the
+switch from `260` to `261` (confirmed by direct SNMP) and republished it. Config:
+`MQTT_HOST` / `MQTT_PORT` / `MQTT_PREFIX` / `POLL_SECS` (or `--mqtt` / `--mqtt-port`
+/ `--prefix` / `--poll`). The MQTT client is a minimal std-only 3.1.1 client
+(`src/mqtt.rs`), keeping the zero-dependency, offline-build promise.
+
 ## DockTor
 
 DockTor already holds the URL: `K8/endpoints.sh` declares `Switch-GUI` → port
@@ -90,14 +118,19 @@ discovery workspace so it builds and tests offline. Status:
 
 Engine + gateway + GUI are built and proven live. What's left, in order:
 
-1. **Containerise `switch-gui` as its own pod-root stack** — `Docker/` +
-   this `SRC/` + README, one container publishing **8140**, image carrying
-   `net-snmp`. This is what makes the DockTor `Switch-GUI` row go live
-   (`🌐 open ↗` instead of `down`). It is a SEPARATE container from
-   `plugin:TRENDNET`: that plugin (`trendnet-agent`) is the headless SNMP→MQTT
-   publisher (one per switch, read-only, no web page); this is the human-facing
-   config GUI (read+write, MIB-driven, any switch). The plugin feeds the bus;
-   the GUI is where a person clicks. Neither replaces the other.
+1. ✅ **Containerised as its own pod-root stack** — `Docker/Dockerfile` +
+   `Docker/docker-compose.yml`, image `switch-gui:local`, container `Switch-GUI`
+   publishing **8140**, `net-snmp` in the runtime. Live SNMP GET/WALK/SET to
+   `44.44.44.155` proven from inside the container. It appears in DockTor as its
+   own **Switch** pod (`Switch-GUI`, `8140 → 8140/tcp`) and its page is one of
+   DockTor's live Web Pages. It is a SEPARATE container from `plugin:TRENDNET`:
+   that plugin (`trendnet-agent`) is the headless SNMP→MQTT publisher (one per
+   switch, read-only, no web page); this is the human-facing config GUI
+   (read+write, MIB-driven, any switch). Plugin feeds the bus; GUI is where a
+   person clicks.
+   - Remaining nicety: `up-stack.sh docktor` (rebake `endpoints.sh`) upgrades the
+     auto-detected "APK Switch Config" page link to the declared
+     `🌐 open ↗ Switch Config (MIB-driven)`.
 2. **Make the crate workspace member #36** of `discovery/SRC` — add the
    `apkaudio-contracts` dependency and the PLAN-459.01 `self_test.rs` the census
    requires, so it builds in the shared lane.
