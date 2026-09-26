@@ -229,7 +229,9 @@ function control(f, cur){
 
 async function doSet(f, value){
   try{
-    await post("/api/set", {oid:f.oid, widget:f.widget, value:String(value), host:HOST});
+    // A scalar's value lives at OID.0 — the read above uses it, so the write
+    // must too (a bare object OID is noSuchName on the switch).
+    await post("/api/set", {oid:f.oid+".0", widget:f.widget, value:String(value), host:HOST});
     toast(`Saved ${f.label} = ${f.widget==='select'||f.widget==='toggle'?enumLabel(f,value):value}`,"ok");
   }catch(e){ toast(`Set failed: ${e.message}`,"bad"); }
 }

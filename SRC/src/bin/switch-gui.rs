@@ -30,6 +30,10 @@ const PAGE: &str = include_str!("../../web/index.html");
 struct App {
     schema_json: String,
     snmp: Snmp,
+    /// Every scalar field's OBJECT OID. A scalar's value lives at `OID.0`;
+    /// a SET to the bare object is `noSuchName` (the TEG-240WS said so for
+    /// igsStatus, 1.3.6.1.4.1.28866.2.11.22.1.2), so api_set adds the `.0`.
+    scalars: std::collections::HashSet<String>,
 }
 
 fn main() {
@@ -85,6 +89,7 @@ fn main() {
     let app = Arc::new(App {
         schema_json: schema.to_json().to_pretty(),
         snmp,
+        scalars: schema.sections.iter().flat_map(|s| s.fields.iter().map(|f| f.oid.clone())).collect(),
     });
 
     eprintln!(
@@ -182,7 +187,8 @@ fn api_set(app: &App, req: &Request) -> Response {
         );
     };
     let snmp = target(app, body.get("host"));
-    match snmp.set(oid, kind, value) {
+    let instance = scalar_instance(&app.scalars, oid);
+    match snmp.set(&instance, kind, value) {
         Ok(v) => Response::json(
             200,
             Json::Obj(vec![
@@ -193,6 +199,12 @@ fn api_set(app: &App, req: &Request) -> Response {
         ),
         Err(e) => Response::json(502, err_json(&e)),
     }
+}
+
+/// The instance OID to SET: a scalar named by its object OID gets `.0`;
+/// anything already an instance (a table cell, or `….0`) passes as it is.
+fn scalar_instance(scalars: &std::collections::HashSet<String>, oid: &str) -> String {
+    if scalars.contains(oid) { format!("{oid}.0") } else { oid.to_string() }
 }
 
 fn err_json(msg: &str) -> String {
