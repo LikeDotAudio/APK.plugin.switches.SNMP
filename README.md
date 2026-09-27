@@ -1,10 +1,10 @@
-# plugin:SNMP — `apkaudio-mib`
+# PLUGIN:SNMP — `apkaudio-mib`
 
 The SNMP switch plugin: everything MIB-related under one roof — the engine, the
 gateway, the GUI and the container. Turn a switch's **SNMP MIB** into the **UI
 that configures it**.
 
-> Sibling, not the same thing: `plugin:TRENDNET` (`trendnet-agent`) is the
+> Sibling, not the same thing: `PLUGIN:TRENDNET` (`trendnet-agent`) is the
 > headless SNMP→MQTT publisher for one vendor's switch; THIS plugin is the
 > vendor-neutral, MIB-driven configuration GUI. The plugin dir is named for the
 > protocol (SNMP), not a vendor, because any switch with a MIB plugs in here. The MIB is the
@@ -123,7 +123,7 @@ Engine + gateway + GUI are built and proven live. What's left, in order:
    publishing **8140**, `net-snmp` in the runtime. Live SNMP GET/WALK/SET to
    `44.44.44.155` proven from inside the container. It appears in DockTor as its
    own **Switch** pod (`Switch-GUI`, `8140 → 8140/tcp`) and its page is one of
-   DockTor's live Web Pages. It is a SEPARATE container from `plugin:TRENDNET`:
+   DockTor's live Web Pages. It is a SEPARATE container from `PLUGIN:TRENDNET`:
    that plugin (`trendnet-agent`) is the headless SNMP→MQTT publisher (one per
    switch, read-only, no web page); this is the human-facing config GUI
    (read+write, MIB-driven, any switch). Plugin feeds the bus; GUI is where a
