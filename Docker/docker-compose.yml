@@ -40,7 +40,8 @@ services:
       # APK.audio/System/Protocols/snmp/{host}/ and apply .../set writes. The
       # broker is the bench Mosquitto on the host; a bridge container reaches it
       # through host-gateway (below). Unset MQTT_HOST to run the GUI alone.
-      MQTT_HOST: "host.docker.internal"
+      # The broker by name on the compose network, not the host port (PLAN-3378.01).
+      MQTT_HOST: "broker"
       MQTT_PORT: "1883"
       MQTT_PREFIX: "APK.audio/System/Protocols/snmp"
       POLL_SECS: "15"
