@@ -2,9 +2,9 @@
 # MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 
 # The switch-gui stack — one container, one page, one published port.
-#     COMPOSE_PROFILES=switches docker compose -f 'PODS/POD:THICK/plugin/PLUGIN:SNMP/Docker/docker-compose.yml' up -d --build
+#     COMPOSE_PROFILES=switches docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.SNMP/Docker/docker-compose.yml' up -d --build
 # Normally started with the other plugins, by node role (see discovery):
-#     COMPOSE_PROFILES=discovery,l2,switches docker compose -f 'PODS/POD:THICK/discovery/Docker/docker-compose.yml' up -d
+#     COMPOSE_PROFILES=discovery,l2,switches docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' up -d
 #
 # container_name is Plugin-SNMP ON PURPOSE: DockTor lists `Plugin-*` in its
 # plugin grid, and endpoints.sh declares a `Plugin-SNMP` endpoint on 8140,
