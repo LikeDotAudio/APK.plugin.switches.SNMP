@@ -17,6 +17,18 @@
 //! `the_document_keeps_the_runners_keys` reads the runner's `api.rs` from the
 //! tree and fails when the two drift.
 //!
+//! THE CONTRACT VERSION IS SPELLED, AND CHECKED. `CONTRACT_VERSION` below is
+//! `apkaudio_contracts::CONTRACT_VERSION` (the contracts crate's package
+//! version) written out, the way `apk_plugin_api.py`'s mirror carries it;
+//! `the_contract_version_is_the_contracts_crates` reads
+//! `contracts/rust/Cargo.toml` off the tree and fails when they drift.
+//!
+//! WHERE A BROWSER GOES. `config.value.snmp.ui_path` / `api_path` name the
+//! gateway paths, the shape AES67 publishes (`config.value.aes67.ui_path`) and
+//! `OS.plugins()` tells an app to look for — so the switch UI is found from the
+//! API and never from a port. This engine serves no page: Portal-Gateway
+//! redirects `ui_path` to the NETWORK.Switch softapp (Caddyfile `@snmp_ui`).
+//!
 //! HONEST NULLS. There is no runner here, so no stall watchdog and no health
 //! file; those fields are `null` rather than a threshold that governs nothing —
 //! the same answer `apk_plugin_api.py` gives.
@@ -28,6 +40,21 @@ use std::time::Instant;
 pub const TOKEN: &str = "snmp";
 /// The modules' root, as `apkaudio_contracts::baremetal_io` spells it.
 pub const MODULE_ROOT: &str = "APK.audio/System/Protocols";
+/// `apkaudio_contracts::CONTRACT_VERSION`, spelled (see the module note).
+pub const CONTRACT_VERSION: &str = "0.1.0";
+/// The gateway prefix this plugin lives under on the node's one published port.
+pub const ROUTER_PREFIX: &str = "/plugins/snmp";
+
+/// Where a browser opens the switch UI: the gateway redirects it to the
+/// NETWORK.Switch softapp.
+pub fn ui_path() -> String {
+    format!("{ROUTER_PREFIX}/ui/")
+}
+
+/// Where a client calls this engine's JSON API.
+pub fn api_path() -> String {
+    format!("{ROUTER_PREFIX}/api/")
+}
 
 /// `…/snmp/incoming/api` — retained (a conclusion).
 pub fn api_topic() -> String {
@@ -80,11 +107,11 @@ pub fn document(f: &Facts) -> Json {
         (
             "build".into(),
             Json::Obj(vec![
+                // No runner is linked, so there is no runner version — null.
+                ("runner_version".into(), Json::Null),
                 ("plugin_crate".into(), s(env!("CARGO_PKG_NAME"))),
                 ("plugin_version".into(), s(env!("CARGO_PKG_VERSION"))),
-                // No contracts crate is linked (see the module note), so the
-                // version it was built against is not known — null, not a guess.
-                ("contract_version".into(), Json::Null),
+                ("contract_version".into(), s(CONTRACT_VERSION)),
                 ("image_rev".into(), env("APK_IMAGE_REV")),
                 ("node".into(), env("APK_NODE")),
             ]),
@@ -123,13 +150,20 @@ pub fn document(f: &Facts) -> Json {
                 ("source".into(), s("environment")),
                 (
                     "value".into(),
-                    Json::Obj(vec![
-                        ("switch".into(), s(f.switch)),
-                        ("prefix".into(), s(f.prefix)),
-                        ("mib_module".into(), s(f.mib_module)),
-                        ("poll_secs".into(), Json::Num(f.poll_secs as i64)),
-                        ("writable_objects".into(), Json::Num(f.writable as i64)),
-                    ]),
+                    // One section named for the token, as a runner plugin's
+                    // config.ini arrives (`config.value.aes67.ui_path`).
+                    Json::Obj(vec![(
+                        TOKEN.into(),
+                        Json::Obj(vec![
+                            ("switch".into(), s(f.switch)),
+                            ("prefix".into(), s(f.prefix)),
+                            ("mib_module".into(), s(f.mib_module)),
+                            ("poll_secs".into(), Json::Num(f.poll_secs as i64)),
+                            ("writable_objects".into(), Json::Num(f.writable as i64)),
+                            ("ui_path".into(), s(&ui_path())),
+                            ("api_path".into(), s(&api_path())),
+                        ]),
+                    )]),
                 ),
             ]),
         ),
@@ -203,7 +237,26 @@ mod tests {
     fn build_names_this_crate_and_no_secret_is_published() {
         let text = document(&facts()).to_pretty();
         assert!(text.contains("\"plugin_version\""));
-        assert!(text.contains("\"contract_version\""));
+        assert!(text.contains(&format!("\"contract_version\": \"{CONTRACT_VERSION}\"")));
+        assert!(text.contains("\"ui_path\": \"/plugins/snmp/ui/\""), "{text}");
+        assert!(text.contains("\"api_path\": \"/plugins/snmp/api/\""), "{text}");
         assert!(!text.to_lowercase().contains("private"), "the RW community must never be published");
+    }
+
+    /// The spelled `CONTRACT_VERSION` is the contracts crate's version. Read
+    /// off the tree like the runner's keys above; skipped outside the monorepo.
+    #[test]
+    fn the_contract_version_is_the_contracts_crates() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../../contracts/rust/Cargo.toml");
+        let Ok(toml) = std::fs::read_to_string(path) else {
+            eprintln!("contracts/rust/Cargo.toml not in this checkout ({path}); version not compared");
+            return;
+        };
+        let version = toml
+            .lines()
+            .skip_while(|l| l.trim() != "[package]")
+            .find_map(|l| l.trim().strip_prefix("version").map(|v| v.trim_start_matches([' ', '=']).trim_matches('"').to_string()))
+            .expect("[package] version in contracts/rust/Cargo.toml");
+        assert_eq!(CONTRACT_VERSION, version);
     }
 }

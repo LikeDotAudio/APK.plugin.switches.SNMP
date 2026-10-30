@@ -43,8 +43,9 @@ use apkaudio_mib::write::{self, PushLog, Via, Writable};
 use std::sync::Arc;
 
 /// The path prefix the Traffic-Router fronts this engine under. Stripped if
-/// present, so the routes below are written once.
-const ROUTER_PREFIX: &str = "/plugins/snmp";
+/// present, so the routes below are written once. The same constant names the
+/// `api_path`/`ui_path` in `incoming/api`.
+use apkaudio_mib::api::ROUTER_PREFIX;
 
 struct App {
     schema_json: String,

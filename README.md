@@ -120,6 +120,13 @@ switch:
   republishes the switch's read-back on the read topic, so the change lands on
   the switch AND on the bus. A write to a read-only object is refused (an error
   on `…/{oid}/error`) before it touches the switch.
+- **Self-description** — `APK.audio/System/Protocols/snmp/incoming/api`,
+  retained: the same twelve keys every plugin publishes (`src/api.rs`), with
+  `build.contract_version` (the contracts crate's version, spelled and checked
+  by a test) and the gateway paths at `config.value.snmp.ui_path`
+  (`/plugins/snmp/ui/`, redirected to the NETWORK.Switch softapp) and
+  `config.value.snmp.api_path` (`/plugins/snmp/api/`) — AES67's shape, so an app
+  finds the UI from `GET /plugins`, never from a port.
 
 Proven live: publishing `261` to the IGMP purge-interval `…/set` changed the
 switch from `260` to `261` (confirmed by direct SNMP) and republished it. Config:

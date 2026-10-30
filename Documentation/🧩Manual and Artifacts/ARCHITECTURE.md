@@ -31,7 +31,7 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 | `mqtt.rs` | std-only MQTT 3.1.1 client |
 | `bridge.rs` | poll → publish-on-change, `…/set` → `write::confirmed_write` → republish the read-back; `publish_api` |
 | `write.rs` | THE write path: `collect_writables` / `find_writable` (the schema decides), `confirmed_write` (read → SET → read back → log, refused when the log cannot be opened), `PushLog` (JSON Lines, served as `{"entries":[…]}`) |
-| `api.rs` | the 12-key `incoming/api` document; `incoming/api` / `outgoing/api_get` topics |
+| `api.rs` | the 12-key `incoming/api` document (`build.contract_version` = `CONTRACT_VERSION`, `config.value.snmp.ui_path` / `api_path` from `ROUTER_PREFIX`); `incoming/api` / `outgoing/api_get` topics |
 | `bin/switch-gui.rs` | config (argv → env → default), `local_path`, `route`, the `api_*` handlers |
 | `bin/mib-schema.rs` | CLI: a MIB as outline, model or JSON schema |
 
@@ -56,7 +56,7 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 | `{host}/_describe` | yes | the switch description |
 | `{host}/{oid}/set` | — | write request in |
 | `{host}/{oid}/error` | no | a refused or failed write |
-| `incoming/api` | yes | the plugin's 12-key self-description; `GET /plugins` on the node lists it |
+| `incoming/api` | yes | the plugin's 12-key self-description, with `build.contract_version` and `config.value.snmp.ui_path` (`/plugins/snmp/ui/`) / `api_path` (`/plugins/snmp/api/`); `GET /plugins` on the node lists it |
 | `outgoing/api_get` | — | refresh press for `incoming/api` |
 
 ## Runtime
