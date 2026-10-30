@@ -134,9 +134,11 @@ switch from `260` to `261` (confirmed by direct SNMP) and republished it. Config
 
 ## DockTor
 
-`K8/endpoints.sh` in MANAGER.Docktor still declares a `Plugin-SNMP` `open ↗`
-web page on 8140. That page no longer exists; the row should go (or become an
-API row) when the host port is removed.
+DockTor names no plugin of its own (PLAN-3409.01). This container's purpose and
+its one endpoint row — the engine API through Portal-Gateway at
+`https://apk.local/plugins/snmp/api/` — are labels on the service in
+`Docker/docker-compose.yml` (`audio.apk.purpose*`, `audio.apk.endpoint.1`),
+which `K8/purpose.sh` and `K8/endpoints.sh` read with `docker inspect`.
 
 ## Where this fits
 

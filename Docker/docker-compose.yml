@@ -21,6 +21,10 @@
 # ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
 name: apk-audio
 
+# IN THE POD: the discovery engine's compose file must `include:` this one, and
+# DockTor's K8/plugin-includes.sh fails when it does not (PLAN-3395.01).
+x-apk-plugin: true
+
 services:
   snmp:
     build:
@@ -51,4 +55,8 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
     labels:
+      audio.apk.purpose: "MIB-driven switch configuration engine and SNMP <-> MQTT bridge"
+      audio.apk.purpose.what: "switch-gui from apkaudio-mib: parses a switch's SNMP MIB into a UI schema, serves its API on 8140 inside the compose network (Portal-Gateway fronts it at /plugins/snmp/api/), and publishes every discovered parameter under APK.audio/System/Protocols/snmp."
+      audio.apk.purpose.why: "Any switch with a MIB gets a configuration page and a bus presence without vendor code. Without it switch settings are reachable only through the vendor's own tools."
+      audio.apk.endpoint.1: "open https://apk.local/plugins/snmp/api/ Switch engine API (MIB-driven), through Portal-Gateway"
       apk.audio.role: "switch-console"
