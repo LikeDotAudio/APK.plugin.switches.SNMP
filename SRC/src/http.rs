@@ -43,20 +43,6 @@ impl Response {
             body: body.into().into_bytes(),
         }
     }
-    pub fn html(body: impl Into<String>) -> Response {
-        Response {
-            status: 200,
-            content_type: "text/html; charset=utf-8".into(),
-            body: body.into().into_bytes(),
-        }
-    }
-    pub fn asset(content_type: &str, body: &'static str) -> Response {
-        Response {
-            status: 200,
-            content_type: content_type.into(),
-            body: body.as_bytes().to_vec(),
-        }
-    }
 }
 
 fn reason(status: u16) -> &'static str {

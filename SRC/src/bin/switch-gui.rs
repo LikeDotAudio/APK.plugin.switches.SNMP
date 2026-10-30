@@ -1,12 +1,19 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-//! `switch-gui` — the MIB-driven switch configuration service.
+//! `switch-gui` — the MIB-driven switch engine: schema, live SNMP gateway, API.
 //!
-//! One binary, three things: it PARSES a MIB into a UI schema (via this crate),
-//! SERVES an APK-branded page that renders that schema, and PROXIES live SNMP —
-//! GET, WALK and SET — to the switch. The page knows no vendor and the server
-//! knows no vendor; point `--mib` at another switch's MIB and `--host` at that
-//! switch, and the same binary configures it.
+//! One binary, two things: it PARSES a MIB into a UI schema (via this crate) and
+//! PROXIES live SNMP — GET, WALK and SET — to the switch, as a JSON API. It
+//! serves NO PAGE. The one switch UI is the softapp
+//! `PODS/POD.THIN/Softapps/HARDWARE_AND_NETWORK/NETWORK.Switch/SWITCH` (owner
+//! decision 2026-10-30, PLAN-3416.01); it reaches this API same-origin at
+//! `/plugins/snmp/` through the Traffic-Router. The API knows no vendor; point
+//! `--mib` at another switch's MIB and `--host` at that switch, and the same
+//! binary configures it.
+//!
+//! Routes answer both bare (`/api/schema`) and under the router's prefix
+//! (`/plugins/snmp/api/schema`), so a Caddy `handle` that does not strip the
+//! prefix and a `handle_path` that does both land.
 //!
 //! Configuration (argv wins, then env, then a default):
 //! ```text
@@ -25,10 +32,14 @@ use apkaudio_mib::schema::{self, Json, UiSchema};
 use apkaudio_mib::snmp::Snmp;
 use std::sync::Arc;
 
-const PAGE: &str = include_str!("../../web/index.html");
+/// The path prefix the Traffic-Router fronts this engine under. Stripped if
+/// present, so the routes below are written once.
+const ROUTER_PREFIX: &str = "/plugins/snmp";
 
 struct App {
     schema_json: String,
+    /// The MIB file this engine was built from, as configured (for /api/config).
+    mib: String,
     snmp: Snmp,
     /// Every scalar field's OBJECT OID. A scalar's value lives at `OID.0`;
     /// a SET to the bare object is `noSuchName` (the TEG-240WS said so for
@@ -88,12 +99,13 @@ fn main() {
 
     let app = Arc::new(App {
         schema_json: schema.to_json().to_pretty(),
+        mib: cfg.mib.clone(),
         snmp,
         scalars: schema.sections.iter().flat_map(|s| s.fields.iter().map(|f| f.oid.clone())).collect(),
     });
 
     eprintln!(
-        "switch-gui: http://{}  → switch {}  (open ↗ from DockTor)",
+        "switch-gui: API on http://{}  → switch {}  (UI: the NETWORK.Switch softapp, via /plugins/snmp/)",
         cfg.bind, cfg.host
     );
     let a = app.clone();
@@ -103,15 +115,37 @@ fn main() {
     }
 }
 
+/// The engine-relative path: the router prefix removed when it is there.
+fn local_path(path: &str) -> &str {
+    match path.strip_prefix(ROUTER_PREFIX) {
+        Some("") => "/",
+        Some(rest) if rest.starts_with('/') => rest,
+        _ => path,
+    }
+}
+
 fn route(app: &App, req: &Request) -> Response {
-    match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/") | ("GET", "/index.html") => Response::html(PAGE),
+    match (req.method.as_str(), local_path(&req.path)) {
+        // No page here any more — say what this is and where the UI lives.
+        ("GET", "/") | ("GET", "/api") | ("GET", "/api/") => Response::json(
+            200,
+            r#"{"engine":"apkaudio-mib switch-gui","ui":"NETWORK.Switch softapp (MIB tab)","routes":["GET /api/schema","GET /api/config","GET /api/health","GET /api/get?oid=&host=","GET /api/walk?oid=&host=","POST /api/set {oid,widget,value,host}"]}"#,
+        ),
         ("GET", "/api/schema") => Response::json(200, app.schema_json.clone()),
         ("GET", "/api/config") => Response::json(
             200,
             Json::Obj(vec![
                 ("host".into(), Json::Str(app.snmp.host.clone())),
                 ("ro".into(), Json::Str(app.snmp.ro.clone())),
+                (
+                    "mib".into(),
+                    Json::Str(
+                        std::path::Path::new(&app.mib)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default(),
+                    ),
+                ),
             ])
             .to_pretty(),
         ),
@@ -251,5 +285,20 @@ impl Config {
             prefix: pick("--prefix", "MQTT_PREFIX", "APK.audio/System/Protocols/snmp"),
             poll_secs: pick("--poll", "POLL_SECS", "15").parse().unwrap_or(15),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_path;
+
+    #[test]
+    fn router_prefix_is_stripped_and_bare_paths_pass() {
+        assert_eq!(local_path("/plugins/snmp/api/schema"), "/api/schema");
+        assert_eq!(local_path("/plugins/snmp"), "/");
+        assert_eq!(local_path("/plugins/snmp/"), "/");
+        assert_eq!(local_path("/api/walk"), "/api/walk");
+        // a lookalike prefix is not the router's
+        assert_eq!(local_path("/plugins/snmpx/api"), "/plugins/snmpx/api");
     }
 }

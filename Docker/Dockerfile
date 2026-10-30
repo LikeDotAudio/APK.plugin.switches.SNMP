@@ -1,12 +1,13 @@
 # Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 # MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 
-# switch-gui — the MIB-driven switch configuration console, in one container.
+# switch-gui — the MIB-driven switch engine (schema + live SNMP gateway + API),
+# in one container. It serves no page: the UI is the NETWORK.Switch softapp,
+# which reaches this API at /plugins/snmp/ through the Traffic-Router.
 #
 # TWO STAGES. The build stage compiles the zero-dependency `apkaudio-mib` crate
-# (so no registry fetch, no network) into the `switch-gui` binary; the page is
-# already baked into that binary by include_str!, so the runtime carries no web
-# assets of its own. The runtime stage is debian-slim plus net-snmp — the one
+# (so no registry fetch, no network) into the `switch-gui` binary; the runtime carries
+# no web assets. The runtime stage is debian-slim plus net-snmp — the one
 # thing the binary shells out to for live GET/WALK/SET — and a MIB to build the
 # UI from. Swap that MIB (or override MIB_FILE) and the same image fronts a
 # different switch: nothing here is TRENDnet-specific.

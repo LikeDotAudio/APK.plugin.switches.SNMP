@@ -1,12 +1,19 @@
 # PLUGIN.SNMP — `apkaudio-mib`
 
-The SNMP switch plugin: everything MIB-related under one roof — the engine, the
-gateway, the GUI and the container. Turn a switch's **SNMP MIB** into the **UI
-that configures it**.
+The SNMP switch plugin: the MIB engine, the live SNMP gateway, the API and the
+container. It turns a switch's **SNMP MIB** into the **UI schema that configures
+it**, and reads and writes the switch over SNMP.
+
+**The plugin is the engine; `NETWORK.Switch` is the only UI.** This plugin
+serves no page. The one switch UI is the softapp
+`PODS/POD.THIN/Softapps/HARDWARE_AND_NETWORK/NETWORK.Switch/SWITCH` (its **MIB
+(SNMP)** tab, `js/tabs/mib.js`), which calls this API same-origin at
+`/plugins/snmp/` through the Traffic-Router. Owner decision 2026-10-30,
+PLAN-3416.01; the old `SRC/web/` page is deleted.
 
 > Sibling, not the same thing: `PLUGIN.TRENDNET` (`trendnet-agent`) is the
 > headless SNMP→MQTT publisher for one vendor's switch; THIS plugin is the
-> vendor-neutral, MIB-driven configuration GUI. The plugin dir is named for the
+> vendor-neutral, MIB-driven configuration engine. The plugin dir is named for the
 > protocol (SNMP), not a vendor, because any switch with a MIB plugs in here. The MIB is the
 single source of truth: feed this crate a `.mib` file and it produces a
 device-agnostic UI schema — tabs, fields and editable grids — that a front-end
@@ -50,16 +57,20 @@ cargo run --bin mib-schema -- tests/fixtures/TEG-240WS-MIB-v1.00.mib --outline
 cargo run --bin mib-schema -- tests/fixtures/TEG-240WS-MIB-v1.00.mib   # full JSON schema
 ```
 
-## The gateway + GUI — `switch-gui`
+## The gateway + API — `switch-gui`
 
-The `switch-gui` binary is the whole console in one process: it parses a MIB
-into the schema, serves the APK-branded page (`web/index.html`, embedded), and
-proxies live SNMP to the switch.
+The `switch-gui` binary is the engine in one process: it parses a MIB into the
+schema and proxies live SNMP to the switch as a JSON API. It serves no page
+(the name is historical; the image is still `switch-gui:local`).
 
 ```sh
 switch-gui --mib tests/fixtures/TEG-240WS-MIB-v1.00.mib --host 44.44.44.155
-#   → http://0.0.0.0:8140/    (open it, or reach it from DockTor)
+#   → API on http://0.0.0.0:8140/api/…  (the UI is the NETWORK.Switch softapp)
 ```
+
+Every route answers both bare (`/api/schema`) and under the router prefix
+(`/plugins/snmp/api/schema`), so the Traffic-Router may proxy with or without
+stripping `/plugins/snmp` (`local_path()` in `src/bin/switch-gui.rs`).
 
 Config is argv → env → default: `--mib`/`MIB_FILE`, `--host`/`SWITCH_HOST`,
 `--ro`/`SNMP_RO` (default `public`), `--rw`/`SNMP_RW` (default `private`),
@@ -67,8 +78,10 @@ Config is argv → env → default: `--mib`/`MIB_FILE`, `--host`/`SWITCH_HOST`,
 
 | route | does |
 |---|---|
-| `GET /` | the page |
+| `GET /` | a JSON note naming the routes and the UI (no page) |
 | `GET /api/schema` | the MIB-derived UI schema |
+| `GET /api/config` | the default switch, RO community and MIB file name |
+| `GET /api/health` | `{"ok":true}` |
 | `GET /api/get?oid=&host=` | one scalar (SNMP GET, RO community) |
 | `GET /api/walk?oid=&host=` | a subtree (SNMP GETNEXT — not GETBULK; see `snmp.rs`) |
 | `POST /api/set {oid,widget,value,host}` | write one object (SNMP SET, RW community) |
@@ -97,12 +110,33 @@ switch from `260` to `261` (confirmed by direct SNMP) and republished it. Config
 / `--prefix` / `--poll`). The MQTT client is a minimal std-only 3.1.1 client
 (`src/mqtt.rs`), keeping the zero-dependency, offline-build promise.
 
+## How a request flows
+
+1. The softapp's MIB tab calls `${SNMP_BASE}api/…` (default `/plugins/snmp/`).
+2. The Traffic-Router (Caddy) proxies `/plugins/snmp/api/*` to `snmp:8140` with the prefix kept.
+3. `http::serve` parses the request; `route()` strips the router prefix
+   (`local_path()`) and dispatches.
+4. `api/schema` returns the schema built once at start (`parse::parse` →
+   `schema::build`). `api/get` / `api/walk` drive `snmp.rs` with the RO
+   community. `api/set` refuses a read-only widget (`snmp::set_kind`), adds `.0`
+   to a scalar's object OID (`scalar_instance`), SETs with the RW community and
+   returns the value read back.
+5. Separately, with `MQTT_HOST` set, `bridge.rs` polls the subtree and publishes
+   changes to the bus and applies `…/set` messages (below).
+
+## The rules it keeps
+
+- No page and no vendor knowledge in code; the MIB decides the UI.
+- A read-only object is never written; the refusal happens before SNMP.
+- One process fronts many switches: `?host=` / a `host` field overrides the
+  default per request.
+- Zero dependencies; builds and tests offline.
+
 ## DockTor
 
-DockTor already holds the URL: `K8/endpoints.sh` declares `Switch-GUI` → port
-8140, so the console appears as `🌐 open ↗` the moment the container binds it
-(and `down` until then). Editing that script needs a DockTor re-up
-(`up-stack.sh docktor`) since DockTor runs the image's baked copy.
+`K8/endpoints.sh` in MANAGER.Docktor still declares a `Plugin-SNMP` `open ↗`
+web page on 8140. That page no longer exists; the row should go (or become an
+API row) when the host port is removed.
 
 ## Where this fits
 
@@ -112,25 +146,20 @@ discovery workspace so it builds and tests offline. Status:
 
 1. **MIB → UI schema** — ✅ done, tested, matches the switch's real tabs.
 2. **SNMP gateway** — ✅ done, GET/WALK/SET proven live.
-3. **Web UI** — ✅ done, renders every widget and writes back.
+3. **UI** — moved: the NETWORK.Switch softapp's MIB tab renders every widget
+   and writes back through this API (PLAN-3416.01).
 
 ## Roadmap
 
-Engine + gateway + GUI are built and proven live. What's left, in order:
+Engine + gateway + API are built and proven live; the UI is the softapp. What's left, in order:
 
 1. ✅ **Containerised as its own pod-root stack** — `Docker/Dockerfile` +
-   `Docker/docker-compose.yml`, image `switch-gui:local`, container `Switch-GUI`
-   publishing **8140**, `net-snmp` in the runtime. Live SNMP GET/WALK/SET to
-   `44.44.44.155` proven from inside the container. It appears in DockTor as its
-   own **Switch** pod (`Switch-GUI`, `8140 → 8140/tcp`) and its page is one of
-   DockTor's live Web Pages. It is a SEPARATE container from `PLUGIN.TRENDNET`:
+   `Docker/docker-compose.yml`, image `switch-gui:local`, container
+   `Plugin-SNMP` listening on 8140, `net-snmp` in the runtime. Live SNMP
+   GET/WALK/SET to `44.44.44.155` proven from inside the container. It is a SEPARATE container from `PLUGIN.TRENDNET`:
    that plugin (`trendnet-agent`) is the headless SNMP→MQTT publisher (one per
-   switch, read-only, no web page); this is the human-facing config GUI
-   (read+write, MIB-driven, any switch). Plugin feeds the bus; GUI is where a
-   person clicks.
-   - Remaining nicety: `up-stack.sh docktor` (rebake `endpoints.sh`) upgrades the
-     auto-detected "APK Switch Config" page link to the declared
-     `🌐 open ↗ Switch Config (MIB-driven)`.
+   switch, read-only, no web page); this is the config engine (read+write,
+   MIB-driven, any switch) behind the NETWORK.Switch UI.
 2. **Make the crate workspace member #36** of `discovery/SRC` — add the
    `apkaudio-contracts` dependency and the PLAN-459.01 `self_test.rs` the census
    requires, so it builds in the shared lane.
@@ -138,7 +167,7 @@ Engine + gateway + GUI are built and proven live. What's left, in order:
    container needs no external binary.
 4. **`PortList` port-picker** widget (today it renders read-only), and richer
    value formatting (TimeTicks as uptime, Counters with rates).
-5. **Multi-switch / multi-MIB** front page — pick a switch (and its MIB) from a
+5. **Multi-switch / multi-MIB** — the softapp picks a switch (and its MIB) from a
    list; the `?host=`/`--mib` plumbing already supports it per request.
 
 ---
