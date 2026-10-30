@@ -14,8 +14,9 @@
 # THE ENGINE IS BEHIND THE GATEWAY, NOT ON A HOST PORT (PLAN-3403.01). The owner
 # rejected a port per plugin; Portal-Gateway reaches this container by service
 # name (`snmp:8140`, APK_SNMP_UPSTREAM) on the shared apk-audio_default network
-# and serves it at https://apk.local/plugins/snmp/api/ (prefix kept) and
-# /plugins/snmp/ui/ (prefix stripped) — behind the bench credential for writes. There is no `ports:` line, so nothing outside the
+# and serves it at https://apk.local/plugins/snmp/api/ (prefix kept) — behind
+# the bench credential for writes; /plugins/snmp/ui/ redirects to the
+# NETWORK.Switch softapp, since this engine has no page (PLAN-3416.01). There is no `ports:` line, so nothing outside the
 # compose network reaches 8140; BIND stays 0.0.0.0 because inside a bridge
 # container that is the only address the gateway can dial.
 # ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
