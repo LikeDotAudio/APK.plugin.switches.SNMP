@@ -28,6 +28,8 @@ pub struct Client {
 pub struct Message {
     pub topic: String,
     pub payload: Vec<u8>,
+    /// The PUBLISH's retain flag: a retained press is history, not a request.
+    pub retain: bool,
 }
 
 fn encode_len(mut n: usize, out: &mut Vec<u8>) {
@@ -160,7 +162,7 @@ impl Client {
                         off += 2; // packet id
                     }
                     let payload = body.get(off..).unwrap_or(&[]).to_vec();
-                    on_message(Message { topic, payload });
+                    on_message(Message { topic, payload, retain: flags & 0x01 != 0 });
                 }
                 // SUBACK(9), PINGRESP(13), and anything else: nothing to do.
                 _ => {}

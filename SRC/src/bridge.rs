@@ -41,6 +41,23 @@ pub struct Config {
     pub keepalive: u16,
 }
 
+/// `incoming/api`, retained — see [`crate::api`]. Published on every connect
+/// (the broker may have lost its retained store) and again on a live
+/// `outgoing/api_get` press.
+fn publish_api(client: &mqtt::Client, cfg: &Config, mib_module: &str, writable: usize, started: Instant) {
+    let doc = crate::api::document(&crate::api::Facts {
+        broker_host: &cfg.mqtt_host,
+        broker_port: cfg.mqtt_port,
+        prefix: &cfg.prefix,
+        switch: &cfg.host_key,
+        mib_module,
+        poll_secs: cfg.poll_secs,
+        writable,
+        started,
+    });
+    client.publish(&crate::api::api_topic(), doc.to_pretty().as_bytes(), true).ok();
+}
+
 /// One writable object: its base OID and the widget that names its SET type.
 struct Writable {
     base_oid: String,
@@ -52,10 +69,11 @@ struct Writable {
 pub fn spawn(cfg: Config, snmp: Snmp, schema: Arc<UiSchema>) {
     let writables = Arc::new(collect_writables(&schema));
     let root = schema.root_oid.clone();
+    let started = Instant::now();
     std::thread::Builder::new()
         .name("snmp-mqtt-bridge".into())
         .spawn(move || loop {
-            match connect_and_run(&cfg, &snmp, &schema, &writables, &root) {
+            match connect_and_run(&cfg, &snmp, &schema, &writables, &root, started) {
                 Ok(()) => {}
                 Err(e) => eprintln!("bridge: {e} — retrying in 5s"),
             }
@@ -70,6 +88,7 @@ fn connect_and_run(
     schema: &UiSchema,
     writables: &Arc<Vec<Writable>>,
     root: &str,
+    started: Instant,
 ) -> Result<(), String> {
     let client_id = format!("apk-snmp-bridge-{}", cfg.host_key);
     let client = mqtt::Client::connect(&cfg.mqtt_host, cfg.mqtt_port, &client_id, cfg.keepalive)?;
@@ -99,8 +118,13 @@ fn connect_and_run(
         .publish(&format!("{}/{}/_describe", cfg.prefix, cfg.host_key), describe.as_bytes(), true)
         .ok();
 
+    // The plugin's own description, beside `_describe` (which is the switch's).
+    publish_api(&client, cfg, &schema.module, writables.len(), started);
+
     // subscribe to write requests: {prefix}/{host}/+/set
     client.subscribe(&format!("{}/{}/+/set", cfg.prefix, cfg.host_key), 1)?;
+    // packet id 2 (the second argument is the SUBSCRIBE packet id, not a QoS).
+    client.subscribe(&crate::api::api_get_topic(), 2)?;
 
     // the incoming (set) handler runs on its own thread
     let cache: Arc<Mutex<HashMap<String, String>>> = Arc::new(Mutex::new(HashMap::new()));
@@ -111,8 +135,23 @@ fn connect_and_run(
         let host_key = cfg.host_key.clone();
         let writables = writables.clone();
         let cache = cache.clone();
+        let api_cfg = Config {
+            mqtt_host: cfg.mqtt_host.clone(),
+            mqtt_port: cfg.mqtt_port,
+            prefix: cfg.prefix.clone(),
+            host_key: cfg.host_key.clone(),
+            poll_secs: cfg.poll_secs,
+            keepalive: cfg.keepalive,
+        };
+        let api_module = schema.module.clone();
         std::thread::spawn(move || {
             client.clone().run_incoming(|msg| {
+                if msg.topic == crate::api::api_get_topic() {
+                    if !msg.retain {
+                        publish_api(&client, &api_cfg, &api_module, writables.len(), started);
+                    }
+                    return;
+                }
                 handle_set(&client, &snmp, &cfg_prefix, &host_key, &writables, &cache, &msg);
             });
         });
