@@ -12,7 +12,7 @@ tab `js/tabs/mib.js`), which reaches it through Portal-Gateway at **`/plugins/sn
 ## Use
 
 ```sh
-cd SRC && cargo test                                   # 25 tests (17 lib, 1 switch-gui, 7 real MIB)
+cd SRC && cargo test                                   # 29 tests (21 lib, 1 switch-gui, 7 real MIB)
 cargo run --bin mib-schema -- tests/fixtures/TEG-240WS-MIB-v1.00.mib --outline
 cargo run --bin switch-gui -- --mib tests/fixtures/TEG-240WS-MIB-v1.00.mib --host 44.44.44.155
 curl -s http://127.0.0.1:8140/plugins/snmp/api/schema | head

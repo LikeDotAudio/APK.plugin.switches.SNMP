@@ -27,7 +27,7 @@ code names a vendor; TEG-240WS is only the first fixture.
 | **Crate** | `apkaudio-mib` (zero dependencies, own workspace) |
 | **Library** | `parse::parse(src) -> Mib`, `schema::build(&Mib) -> UiSchema`, `UiSchema::to_json()`, `snmp::Snmp`, `http` |
 | **Binaries** | `mib-schema <file.mib> [--outline\|--model\|--json]` · `switch-gui --mib <f> --host <ip>` |
-| **Tests** | 11 unit + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (18 total) |
+| **Tests** | 21 lib unit + 1 `switch-gui` + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (29 total, `cargo test --manifest-path SRC/Cargo.toml`) |
 | **Proven live** | GET / WALK / SET against TEG-240WS at 44.44.44.155 |
 
 ## The mapping (mechanical, so it generalises)

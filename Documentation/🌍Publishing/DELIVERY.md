@@ -18,7 +18,7 @@ every name the folder has had: `PODS/POD:THICK/LIBRARY/lib:MIB` (2026-09-25),
 
 ## Tested
 
-`cd SRC && cargo test` — 25 tests, offline. CI: `.github/workflows/ci.yml` calls the SDK's
+`cd SRC && cargo test` — 29 tests, offline. CI: `.github/workflows/ci.yml` calls the SDK's
 reusable `plugin-ci.yml` (cargo test, clippy report, `incoming/api` shape, `docker compose config`)
 on every push and pull request. Outside the monorepo `the_document_keeps_the_runners_keys` skips its
 comparison (the runner's `api.rs` is not there) and says so.
