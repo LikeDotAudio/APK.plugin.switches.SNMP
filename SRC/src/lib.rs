@@ -36,6 +36,7 @@ pub mod mqtt;
 pub mod parse;
 pub mod schema;
 pub mod snmp;
+pub mod write;
 
 use std::collections::BTreeMap;
 

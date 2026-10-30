@@ -11,18 +11,25 @@
 //! subscriber that joins late gets it without waiting for a change.
 //!
 //! *Inbound* — a retained-free message on `{prefix}/{host}/{oid}/set` is a
-//! request to WRITE. The bridge looks the OID up in the MIB-derived schema to
-//! learn its type, does the SNMP SET, reads the value back and republishes the
-//! read topic — so a change asked over MQTT is reflected on the switch AND back
-//! on the bus, and a write to a read-only object is refused (its widget has no
-//! SET type) before it touches the switch.
+//! request to WRITE. It goes through [`crate::write::confirmed_write`], the
+//! same path the HTTP API uses: the schema decides whether the OID is writable
+//! and how, the value is read before and after the SET, and the write is in
+//! the push log (`via: bus`) — or it is refused when it cannot be logged. The
+//! read-back is republished on the read topic, so a change asked over MQTT is
+//! reflected on the switch AND back on the bus.
+//!
+//! ⚠️ A BUS WRITE HAS NO HUMAN CONFIRMATION. The doctrine "A frame may not
+//! write to hardware" names a topic an agent subscribes to as the write path
+//! it forbids; logging it here closes the "no record" half, not the "no one
+//! was asked" half. Whether `…/set` stays is the owner's call.
 //!
 //! Nothing here is vendor-specific: the schema decides which OIDs are writable
 //! and how, and the schema came from whatever MIB was loaded.
 
 use crate::mqtt;
 use crate::schema::{self, UiSchema};
-use crate::snmp::{set_kind, Snmp};
+use crate::snmp::Snmp;
+use crate::write::{self, PushLog, Via, Writable};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -58,22 +65,16 @@ fn publish_api(client: &mqtt::Client, cfg: &Config, mib_module: &str, writable: 
     client.publish(&crate::api::api_topic(), doc.to_pretty().as_bytes(), true).ok();
 }
 
-/// One writable object: its base OID and the widget that names its SET type.
-struct Writable {
-    base_oid: String,
-    widget: String,
-}
-
 /// Start the bridge on its own threads and return immediately. It reconnects on
 /// its own; a broker that is not up yet is retried, not fatal.
-pub fn spawn(cfg: Config, snmp: Snmp, schema: Arc<UiSchema>) {
-    let writables = Arc::new(collect_writables(&schema));
+pub fn spawn(cfg: Config, snmp: Snmp, schema: Arc<UiSchema>, log: Arc<PushLog>) {
+    let writables = Arc::new(write::collect_writables(&schema));
     let root = schema.root_oid.clone();
     let started = Instant::now();
     std::thread::Builder::new()
         .name("snmp-mqtt-bridge".into())
         .spawn(move || loop {
-            match connect_and_run(&cfg, &snmp, &schema, &writables, &root, started) {
+            match connect_and_run(&cfg, &snmp, &schema, &writables, &log, &root, started) {
                 Ok(()) => {}
                 Err(e) => eprintln!("bridge: {e} — retrying in 5s"),
             }
@@ -87,6 +88,7 @@ fn connect_and_run(
     snmp: &Snmp,
     schema: &UiSchema,
     writables: &Arc<Vec<Writable>>,
+    log: &Arc<PushLog>,
     root: &str,
     started: Instant,
 ) -> Result<(), String> {
@@ -135,6 +137,7 @@ fn connect_and_run(
         let host_key = cfg.host_key.clone();
         let writables = writables.clone();
         let cache = cache.clone();
+        let log = log.clone();
         let api_cfg = Config {
             mqtt_host: cfg.mqtt_host.clone(),
             mqtt_port: cfg.mqtt_port,
@@ -152,7 +155,7 @@ fn connect_and_run(
                     }
                     return;
                 }
-                handle_set(&client, &snmp, &cfg_prefix, &host_key, &writables, &cache, &msg);
+                handle_set(&client, &snmp, &cfg_prefix, &host_key, &writables, &log, &cache, &msg);
             });
         });
     }
@@ -194,6 +197,7 @@ fn handle_set(
     prefix: &str,
     host_key: &str,
     writables: &[Writable],
+    log: &PushLog,
     cache: &Arc<Mutex<HashMap<String, String>>>,
     msg: &mqtt::Message,
 ) {
@@ -203,86 +207,17 @@ fn handle_set(
     let Some(oid) = rest.strip_suffix("/set") else { return };
     let value = String::from_utf8_lossy(&msg.payload).trim().to_string();
 
-    // find the writable whose base OID is the longest prefix of this instance
-    let widget = writables
-        .iter()
-        .filter(|w| oid == w.base_oid || oid.starts_with(&format!("{}.", w.base_oid)))
-        .max_by_key(|w| w.base_oid.len())
-        .map(|w| w.widget.as_str());
     let err_topic = format!("{prefix}/{host_key}/{oid}/error");
-    let Some(widget) = widget else {
-        client.publish(&err_topic, b"oid is not a writable parameter", false).ok();
-        return;
-    };
-    let Some(kind) = set_kind(widget) else {
-        client
-            .publish(&err_topic, format!("widget '{widget}' is read-only").as_bytes(), false)
-            .ok();
-        return;
-    };
-
-    match snmp.set(oid, kind, &value) {
-        Ok(_) => {
-            // read back and republish the truth, so the bus reflects the switch
-            if let Ok(now) = snmp.get(oid) {
-                let topic = format!("{prefix}/{host_key}/{oid}");
-                client.publish(&topic, now.as_bytes(), true).ok();
-                cache.lock().unwrap().insert(oid.to_string(), now);
-            }
+    match write::confirmed_write(snmp, log, writables, oid, oid, &value, Via::Bus) {
+        Ok(done) => {
+            // republish the switch's own read-back, so the bus reflects the switch
+            let topic = format!("{prefix}/{host_key}/{oid}");
+            client.publish(&topic, done.read_back.as_bytes(), true).ok();
+            cache.lock().unwrap().insert(oid.to_string(), done.read_back);
             client.publish(&err_topic, b"", true).ok(); // clear any prior error
         }
         Err(e) => {
             client.publish(&err_topic, format!("set failed: {e}").as_bytes(), false).ok();
         }
-    }
-}
-
-/// Every writable object in the schema, base OID → widget, for the set lookup.
-fn collect_writables(schema: &UiSchema) -> Vec<Writable> {
-    let mut out = Vec::new();
-    for s in &schema.sections {
-        for f in &s.fields {
-            if f.access.writable() {
-                out.push(Writable { base_oid: f.oid.clone(), widget: f.widget.as_str().to_string() });
-            }
-        }
-        for g in &s.grids {
-            for c in &g.columns {
-                if c.access.writable() {
-                    out.push(Writable { base_oid: c.oid.clone(), widget: c.widget.as_str().to_string() });
-                }
-            }
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::parse::parse;
-
-    const MINI: &str = r#"
-        T DEFINITIONS ::= BEGIN
-        enterprises OBJECT IDENTIFIER ::= { iso 0 }
-        trendnet OBJECT IDENTIFIER ::= { enterprises 28866 }
-        products OBJECT IDENTIFIER ::= { trendnet 2 }
-        teg OBJECT IDENTIFIER ::= { products 11 }
-        igs OBJECT IDENTIFIER ::= { teg 22 }
-        igsStatus OBJECT-TYPE SYNTAX INTEGER { enabled(1), disabled(2) }
-            ACCESS read-write STATUS mandatory DESCRIPTION "onoff" ::= { igs 2 }
-        igsVer OBJECT-TYPE SYNTAX INTEGER { enabled(1), disabled(2) }
-            ACCESS read-only STATUS mandatory DESCRIPTION "ro" ::= { igs 3 }
-        END
-    "#;
-
-    #[test]
-    fn only_writable_objects_are_collected() {
-        let sch = schema::build(&parse(MINI));
-        let w = collect_writables(&sch);
-        // igsStatus is read-write; igsVer is read-only
-        assert_eq!(w.len(), 1);
-        assert!(w[0].base_oid.ends_with(".22.2"));
-        assert_eq!(w[0].widget, "toggle");
     }
 }

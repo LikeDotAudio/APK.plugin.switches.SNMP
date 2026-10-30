@@ -462,6 +462,24 @@ impl Json {
         self.write(&mut s, 0);
         s
     }
+    /// One line, no padding — for a JSON-Lines file (the push log), where a
+    /// record must never span two lines.
+    pub fn to_line(&self) -> String {
+        match self {
+            Json::Arr(items) => {
+                let inner: Vec<String> = items.iter().map(Json::to_line).collect();
+                format!("[{}]", inner.join(","))
+            }
+            Json::Obj(kv) => {
+                let inner: Vec<String> = kv
+                    .iter()
+                    .map(|(k, v)| format!("{}:{}", Json::Str(k.clone()).to_line(), v.to_line()))
+                    .collect();
+                format!("{{{}}}", inner.join(","))
+            }
+            scalar => scalar.to_pretty(),
+        }
+    }
     fn write(&self, out: &mut String, indent: usize) {
         match self {
             Json::Null => out.push_str("null"),

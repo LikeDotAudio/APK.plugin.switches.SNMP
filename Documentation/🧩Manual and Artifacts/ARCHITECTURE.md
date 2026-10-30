@@ -29,7 +29,8 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 | `snmp.rs` | `Snmp::get` / `walk` / `set` over net-snmp; `set_kind` (widget → SET type, refuses read-only) |
 | `http.rs` | std-only HTTP/1.1 server, query and flat-JSON body parsing |
 | `mqtt.rs` | std-only MQTT 3.1.1 client |
-| `bridge.rs` | poll → publish-on-change, `…/set` → SNMP SET → read back → republish; `publish_api` |
+| `bridge.rs` | poll → publish-on-change, `…/set` → `write::confirmed_write` → republish the read-back; `publish_api` |
+| `write.rs` | THE write path: `collect_writables` / `find_writable` (the schema decides), `confirmed_write` (read → SET → read back → log, refused when the log cannot be opened), `PushLog` (JSON Lines, served as `{"entries":[…]}`) |
 | `api.rs` | the 12-key `incoming/api` document; `incoming/api` / `outgoing/api_get` topics |
 | `bin/switch-gui.rs` | config (argv → env → default), `local_path`, `route`, the `api_*` handlers |
 | `bin/mib-schema.rs` | CLI: a MIB as outline, model or JSON schema |
@@ -44,7 +45,8 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 | `GET /api/health` | `{"ok":true}` |
 | `GET /api/get?oid=&host=` | one scalar (SNMP GET, RO community) |
 | `GET /api/walk?oid=&host=` | a subtree (GETNEXT) |
-| `POST /api/set {oid,widget,value,host}` | refuse read-only, add `.0` to a scalar (`scalar_instance`), SET with the RW community, return the value read back |
+| `POST /api/set {oid,value,host}` | refuse an OID the schema does not make writable (a `widget`, if sent, is checked), add `.0` to a scalar (`scalar_instance`), then `confirmed_write`: read the old value, SET with the RW community, read back, append to the push log; returns `{ok,value,old_value,logged}` — 503 if the log cannot be opened, 502 if the switch refused |
+| `GET /api/pushlog` | every write, `{"entries":[…]}` oldest first — OsApi `/pushlog`'s shape, plus `read_back`, `widget`, `via` (`http`/`bus`) |
 
 ## On the bus (with `MQTT_HOST` set; prefix `MQTT_PREFIX`, default `APK.audio/System/Protocols/snmp`)
 
@@ -62,5 +64,6 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 `Docker/Dockerfile` builds `switch-gui` in `rust:1.94-bookworm` and runs it on `debian:bookworm-slim`
 with `snmp` installed and the TEG-240WS MIB at `/app/mib/`. `Docker/docker-compose.yml`: service
 `snmp`, image `switch-gui:local`, container `Plugin-SNMP`, port 8140 on the compose network only,
-profile `switches`, `x-apk-plugin: true` — `include:`d by `DISCOVERY.Engine/Docker/docker-compose.yml`.
+profile `switches`, `x-apk-plugin: true`, named volume `snmp-state` at `/var/lib/apkaudio/snmp` holding
+the push log (`PUSHLOG_FILE=/var/lib/apkaudio/snmp/pushlog.jsonl`) — `include:`d by `DISCOVERY.Engine/Docker/docker-compose.yml`.
 DockTor reads its purpose and its one endpoint (`https://apk.local/plugins/snmp/api/`) from labels.

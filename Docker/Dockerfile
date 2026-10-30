@@ -31,6 +31,7 @@ COPY --from=build /src/target/release/switch-gui /usr/local/bin/switch-gui
 # MIB_FILE (and mount another .mib) to front a different switch.
 COPY SRC/tests/fixtures/TEG-240WS-MIB-v1.00.mib /app/mib/TEG-240WS-MIB-v1.00.mib
 ENV MIB_FILE=/app/mib/TEG-240WS-MIB-v1.00.mib \
+    PUSHLOG_FILE=/var/lib/apkaudio/snmp/pushlog.jsonl \
     BIND=0.0.0.0:8140 \
     SNMP_RO=public \
     SNMP_RW=private

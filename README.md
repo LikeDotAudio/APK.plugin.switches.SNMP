@@ -74,7 +74,8 @@ stripping `/plugins/snmp` (`local_path()` in `src/bin/switch-gui.rs`).
 
 Config is argv → env → default: `--mib`/`MIB_FILE`, `--host`/`SWITCH_HOST`,
 `--ro`/`SNMP_RO` (default `public`), `--rw`/`SNMP_RW` (default `private`),
-`--bind`/`BIND` (default `0.0.0.0:8140`). Endpoints:
+`--bind`/`BIND` (default `0.0.0.0:8140`), `--pushlog`/`PUSHLOG_FILE` (default
+`/var/lib/apkaudio/snmp/pushlog.jsonl`, on the `snmp-state` volume in the container). Endpoints:
 
 | route | does |
 |---|---|
@@ -84,10 +85,25 @@ Config is argv → env → default: `--mib`/`MIB_FILE`, `--host`/`SWITCH_HOST`,
 | `GET /api/health` | `{"ok":true}` |
 | `GET /api/get?oid=&host=` | one scalar (SNMP GET, RO community) |
 | `GET /api/walk?oid=&host=` | a subtree (SNMP GETNEXT — not GETBULK; see `snmp.rs`) |
-| `POST /api/set {oid,widget,value,host}` | write one object (SNMP SET, RW community) |
+| `POST /api/set {oid,value,host}` | write one object — confirmed and logged (below) |
+| `GET /api/pushlog` | every write, `{"entries":[…]}` — the push log |
 
-A read-only widget is refused before it ever reaches the switch; a request may
+An OID the schema does not make writable is refused before it ever reaches the
+switch (a `widget` in the body is checked, never trusted); a request may
 target a different switch with `?host=`, so one server fronts many switches.
+
+## Every write is confirmed and logged
+
+The root doctrine *A frame may not write to hardware* says a write that reaches
+a switch without reaching the push log is a change to hardware with no record of
+who made it. So `POST /api/set` and the bus `…/set` share one path,
+`write::confirmed_write` (`src/write.rs`): read the value (`old_value`), SET it,
+read it back, and append one line to the push log — the same fields as OsApi's
+`netgear_switches.log_push()` (`timestamp`, `switch_id`, `switch_host`,
+`endpoint`, `old_value`, `new_value`, `result`) plus `read_back`, `widget` and
+`via` (`http`/`bus`). A failed SET is logged with its error. If the log cannot be
+opened the write is refused with 503 before any SNMP leaves. The page half —
+the diff and the "are you sure" — is the softapp's `mibSet` confirm.
 
 ## The bus bridge (MQTT ↔ SNMP)
 
@@ -99,8 +115,9 @@ switch:
   but only when its value CHANGED (state, not a heartbeat). A `_describe` doc
   sits at `…/{host}/_describe`.
 - **Apply** — a message on `…/{host}/{oid}/set` is a write request: the plugin
-  looks the OID up in the MIB-derived schema for its type, does the SNMP SET,
-  reads the value back and republishes the read topic, so the change lands on
+  looks the OID up in the MIB-derived schema for its type, does the same
+  confirmed, logged write as the HTTP API (`via: bus` in the push log) and
+  republishes the switch's read-back on the read topic, so the change lands on
   the switch AND on the bus. A write to a read-only object is refused (an error
   on `…/{oid}/error`) before it touches the switch.
 
@@ -118,9 +135,10 @@ switch from `260` to `261` (confirmed by direct SNMP) and republished it. Config
    (`local_path()`) and dispatches.
 4. `api/schema` returns the schema built once at start (`parse::parse` →
    `schema::build`). `api/get` / `api/walk` drive `snmp.rs` with the RO
-   community. `api/set` refuses a read-only widget (`snmp::set_kind`), adds `.0`
-   to a scalar's object OID (`scalar_instance`), SETs with the RW community and
-   returns the value read back.
+   community. `api/set` refuses an OID the schema does not make
+   writable (`write::find_writable`), adds `.0` to a scalar's object OID
+   (`scalar_instance`) and hands it to `write::confirmed_write`, which reads,
+   SETs with the RW community, reads back and appends to the push log.
 5. Separately, with `MQTT_HOST` set, `bridge.rs` polls the subtree and publishes
    changes to the bus and applies `…/set` messages (below).
 
@@ -128,6 +146,7 @@ switch from `260` to `261` (confirmed by direct SNMP) and republished it. Config
 
 - No page and no vendor knowledge in code; the MIB decides the UI.
 - A read-only object is never written; the refusal happens before SNMP.
+- No write without a record: every SET is in the push log, or it is refused.
 - One process fronts many switches: `?host=` / a `host` field overrides the
   default per request.
 - Zero dependencies; builds and tests offline.

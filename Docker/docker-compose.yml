@@ -52,6 +52,16 @@ services:
       MQTT_PORT: "1883"
       MQTT_PREFIX: "APK.audio/System/Protocols/snmp"
       POLL_SECS: "15"
+      # THE PUSH LOG — every write to the switch, HTTP or bus, one JSON line
+      # each (src/write.rs; doctrine "A frame may not write to hardware").
+      # On the state volume so a recreate does not erase who changed what.
+      PUSHLOG_FILE: "/var/lib/apkaudio/snmp/pushlog.jsonl"
+    volumes:
+      # THE ONE WRITABLE PLACE, as AES67 keeps its own: the push log. No log,
+      # no write — the engine refuses a SET it cannot record.
+      - type: volume
+        source: snmp-state
+        target: /var/lib/apkaudio/snmp
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
@@ -61,3 +71,7 @@ services:
       audio.apk.purpose.why: "Any switch with a MIB gets a configuration page and a bus presence without vendor code. Without it switch settings are reachable only through the vendor's own tools."
       audio.apk.endpoint.1: "open https://apk.local/plugins/snmp/api/ Switch engine API (MIB-driven), through Portal-Gateway"
       apk.audio.role: "switch-console"
+
+volumes:
+  # The push log's home (see PUSHLOG_FILE). Named, so it outlives the container.
+  snmp-state:

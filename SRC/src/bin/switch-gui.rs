@@ -22,7 +22,16 @@
 //!   --ro   <comm>   SNMP_RO     read community               (default public)
 //!   --rw   <comm>   SNMP_RW     write community              (default private)
 //!   --bind <addr>   BIND        listen address               (default 0.0.0.0:8140)
+//!   --pushlog <f>   PUSHLOG_FILE the push log      (default /var/lib/apkaudio/snmp/pushlog.jsonl)
 //! ```
+//!
+//! EVERY WRITE IS CONFIRMED AND LOGGED (doctrine "A frame may not write to
+//! hardware"). `POST /api/set` and the bus bridge's `…/set` both go through
+//! `apkaudio_mib::write::confirmed_write`: the schema decides what is writable,
+//! the switch is read before and after, and one line lands in the push log —
+//! or, when the log cannot be opened, the write is refused before SNMP.
+//! `GET /api/pushlog` answers `{"entries":[…]}`, the shape OsApi's `/pushlog`
+//! answers for the NETGEAR switches.
 //! A request may override the switch with `?host=` (GET) or a `host` field
 //! (POST /api/set), so one server can front several switches on one MIB.
 
@@ -30,6 +39,7 @@ use apkaudio_mib::bridge;
 use apkaudio_mib::http::{self, Request, Response};
 use apkaudio_mib::schema::{self, Json, UiSchema};
 use apkaudio_mib::snmp::Snmp;
+use apkaudio_mib::write::{self, PushLog, Via, Writable};
 use std::sync::Arc;
 
 /// The path prefix the Traffic-Router fronts this engine under. Stripped if
@@ -45,6 +55,10 @@ struct App {
     /// a SET to the bare object is `noSuchName` (the TEG-240WS said so for
     /// igsStatus, 1.3.6.1.4.1.28866.2.11.22.1.2), so api_set adds the `.0`.
     scalars: std::collections::HashSet<String>,
+    /// Every writable object, from the schema — what api_set may touch.
+    writables: Vec<Writable>,
+    /// The audit trail every write lands in, shared with the bus bridge.
+    log: Arc<PushLog>,
 }
 
 fn main() {
@@ -73,6 +87,9 @@ fn main() {
         ..Default::default()
     };
 
+    let log = Arc::new(PushLog::new(&cfg.pushlog));
+    eprintln!("switch-gui: push log {}", log.path().display());
+
     // The bus half: broadcast discovered parameters and apply set requests.
     // Off unless a broker is named, so the GUI runs standalone with no broker.
     if let Some(mqtt_host) = cfg.mqtt_host.clone() {
@@ -87,6 +104,7 @@ fn main() {
             },
             snmp.clone(),
             schema.clone(),
+            log.clone(),
         );
         eprintln!(
             "switch-gui: bus bridge on {}:{} → {}/{}/",
@@ -102,6 +120,8 @@ fn main() {
         mib: cfg.mib.clone(),
         snmp,
         scalars: schema.sections.iter().flat_map(|s| s.fields.iter().map(|f| f.oid.clone())).collect(),
+        writables: write::collect_writables(&schema),
+        log,
     });
 
     eprintln!(
@@ -129,7 +149,7 @@ fn route(app: &App, req: &Request) -> Response {
         // No page here any more — say what this is and where the UI lives.
         ("GET", "/") | ("GET", "/api") | ("GET", "/api/") => Response::json(
             200,
-            r#"{"engine":"apkaudio-mib switch-gui","ui":"NETWORK.Switch softapp (MIB tab)","routes":["GET /api/schema","GET /api/config","GET /api/health","GET /api/get?oid=&host=","GET /api/walk?oid=&host=","POST /api/set {oid,widget,value,host}"]}"#,
+            r#"{"engine":"apkaudio-mib switch-gui","ui":"NETWORK.Switch softapp (MIB tab)","routes":["GET /api/schema","GET /api/config","GET /api/health","GET /api/get?oid=&host=","GET /api/walk?oid=&host=","POST /api/set {oid,value,host}","GET /api/pushlog"]}"#,
         ),
         ("GET", "/api/schema") => Response::json(200, app.schema_json.clone()),
         ("GET", "/api/config") => Response::json(
@@ -153,6 +173,7 @@ fn route(app: &App, req: &Request) -> Response {
         ("GET", "/api/get") => api_get(app, req),
         ("GET", "/api/walk") => api_walk(app, req),
         ("POST", "/api/set") => api_set(app, req),
+        ("GET", "/api/pushlog") => Response::json(200, app.log.entries_json()),
         ("GET", _) => Response::text(404, "not found"),
         _ => Response::text(405, "method not allowed"),
     }
@@ -207,30 +228,37 @@ fn api_walk(app: &App, req: &Request) -> Response {
     }
 }
 
+/// One write, confirmed and logged (`write::confirmed_write`). The SET type is
+/// the SCHEMA's widget for this OID; a `widget` in the body is still accepted
+/// (the softapp sends it) but it is checked, never trusted: naming a writable
+/// widget for a read-only object does not make it writable.
 fn api_set(app: &App, req: &Request) -> Response {
     let body = http::parse_flat_json(&req.body);
-    let (Some(oid), Some(widget), Some(value)) =
-        (body.get("oid"), body.get("widget"), body.get("value"))
-    else {
-        return Response::json(400, r#"{"error":"oid, widget and value required"}"#);
+    let (Some(oid), Some(value)) = (body.get("oid"), body.get("value")) else {
+        return Response::json(400, r#"{"error":"oid and value required"}"#);
     };
-    let Some(kind) = apkaudio_mib::snmp::set_kind(widget) else {
-        return Response::json(
-            400,
-            err_json(&format!("widget '{widget}' is not writable")),
-        );
-    };
+    if let Some(widget) = body.get("widget") {
+        if apkaudio_mib::snmp::set_kind(widget).is_none() {
+            return Response::json(400, err_json(&format!("widget '{widget}' is not writable")));
+        }
+    }
+    if write::find_writable(&app.writables, oid).is_none() {
+        return Response::json(400, err_json(&format!("{oid} is not a writable parameter of this MIB")));
+    }
     let snmp = target(app, body.get("host"));
     let instance = scalar_instance(&app.scalars, oid);
-    match snmp.set(&instance, kind, value) {
-        Ok(v) => Response::json(
+    match write::confirmed_write(&snmp, &app.log, &app.writables, oid, &instance, value, Via::Http) {
+        Ok(done) => Response::json(
             200,
             Json::Obj(vec![
                 ("ok".into(), Json::Bool(true)),
-                ("value".into(), Json::Str(v)),
+                ("value".into(), Json::Str(done.read_back)),
+                ("old_value".into(), done.old_value.map(Json::Str).unwrap_or(Json::Null)),
+                ("logged".into(), Json::Bool(true)),
             ])
             .to_pretty(),
         ),
+        Err(e) if e.starts_with("write refused") => Response::json(503, err_json(&e)),
         Err(e) => Response::json(502, err_json(&e)),
     }
 }
@@ -251,6 +279,8 @@ struct Config {
     ro: String,
     rw: String,
     bind: String,
+    /// The push log file (JSON Lines), one line per write.
+    pushlog: String,
     /// The MQTT broker to bridge to. `None` (no `--mqtt`/`MQTT_HOST`) leaves the
     /// bus bridge off and the GUI runs standalone.
     mqtt_host: Option<String>,
@@ -280,6 +310,7 @@ impl Config {
             ro: pick("--ro", "SNMP_RO", "public"),
             rw: pick("--rw", "SNMP_RW", "private"),
             bind: pick("--bind", "BIND", "0.0.0.0:8140"),
+            pushlog: pick("--pushlog", "PUSHLOG_FILE", write::DEFAULT_PUSHLOG),
             mqtt_host: mqtt_host.filter(|s| !s.trim().is_empty()),
             mqtt_port: pick("--mqtt-port", "MQTT_PORT", "1883").parse().unwrap_or(1883),
             prefix: pick("--prefix", "MQTT_PREFIX", "APK.audio/System/Protocols/snmp"),
