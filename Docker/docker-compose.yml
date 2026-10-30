@@ -56,6 +56,10 @@ services:
       # each (src/write.rs; doctrine "A frame may not write to hardware").
       # On the state volume so a recreate does not erase who changed what.
       PUSHLOG_FILE: "/var/lib/apkaudio/snmp/pushlog.jsonl"
+      # THE BUILD STAMP `incoming/api` publishes as build.image_rev, passed the
+      # way the shared plugin base passes it (DISCOVERY.Engine/Docker/plugin-base.yml):
+      # from the environment, never an ARG (that would bust every layer after it).
+      APK_IMAGE_REV: ${APK_IMAGE_REV:-unstamped}
     volumes:
       # THE ONE WRITABLE PLACE, as AES67 keeps its own: the push log. No log,
       # no write — the engine refuses a SET it cannot record.
