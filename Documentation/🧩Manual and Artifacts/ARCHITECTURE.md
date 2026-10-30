@@ -12,7 +12,7 @@ tab `js/tabs/mib.js`), which reaches it through Portal-Gateway at **`/plugins/sn
 ## Use
 
 ```sh
-cd SRC && cargo test                                   # 29 tests (21 lib, 1 switch-gui, 7 real MIB)
+cd SRC && cargo test                                   # 30 tests (22 lib, 1 switch-gui, 7 real MIB)
 cargo run --bin mib-schema -- tests/fixtures/TEG-240WS-MIB-v1.00.mib --outline
 cargo run --bin switch-gui -- --mib tests/fixtures/TEG-240WS-MIB-v1.00.mib --host 44.44.44.155
 curl -s http://127.0.0.1:8140/plugins/snmp/api/schema | head
@@ -31,7 +31,7 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 | `mqtt.rs` | std-only MQTT 3.1.1 client |
 | `bridge.rs` | poll → publish-on-change, `…/set` → `write::confirmed_write` → republish the read-back; `publish_api` |
 | `write.rs` | THE write path: `collect_writables` / `find_writable` (the schema decides), `confirmed_write` (read → SET → read back → log, refused when the log cannot be opened), `PushLog` (JSON Lines, served as `{"entries":[…]}`) |
-| `api.rs` | the 12-key `incoming/api` document (`build.contract_version` = `CONTRACT_VERSION`, `config.value.snmp.ui_path` / `api_path` from `ROUTER_PREFIX`); `incoming/api` / `outgoing/api_get` topics |
+| `api.rs` | the 12-key `incoming/api` document (`build.contract_version` = `CONTRACT_VERSION`, `config.value.snmp.ui_path` / `api_path` from `ROUTER_PREFIX`; `presence.online_devices` from the last answered walk within `TRUST_WINDOW`); `incoming/api` / `outgoing/api_get` topics |
 | `bin/switch-gui.rs` | config (argv → env → default), `local_path`, `route`, the `api_*` handlers |
 | `bin/mib-schema.rs` | CLI: a MIB as outline, model or JSON schema |
 

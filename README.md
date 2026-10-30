@@ -27,7 +27,7 @@ code names a vendor; TEG-240WS is only the first fixture.
 | **Crate** | `apkaudio-mib` (zero dependencies, own workspace) |
 | **Library** | `parse::parse(src) -> Mib`, `schema::build(&Mib) -> UiSchema`, `UiSchema::to_json()`, `snmp::Snmp`, `http` |
 | **Binaries** | `mib-schema <file.mib> [--outline\|--model\|--json]` · `switch-gui --mib <f> --host <ip>` |
-| **Tests** | 21 lib unit + 1 `switch-gui` + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (29 total, `cargo test --manifest-path SRC/Cargo.toml`) |
+| **Tests** | 22 lib unit + 1 `switch-gui` + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (30 total, `cargo test --manifest-path SRC/Cargo.toml`) |
 | **Proven live** | GET / WALK / SET against TEG-240WS at 44.44.44.155 |
 
 ## The mapping (mechanical, so it generalises)
@@ -126,7 +126,10 @@ switch:
   by a test) and the gateway paths at `config.value.snmp.ui_path`
   (`/plugins/snmp/ui/`, redirected to the NETWORK.Switch softapp) and
   `config.value.snmp.api_path` (`/plugins/snmp/api/`) — AES67's shape, so an app
-  finds the UI from `GET /plugins`, never from a port.
+  finds the UI from `GET /plugins`, never from a port. `presence.online_devices`
+  is measured: 1 only while the switch answered a walk in the last five minutes
+  (`TRUST_WINDOW`), else 0 — the document is republished when it flips.
+  `build.image_rev` is the compose's `APK_IMAGE_REV` (`unstamped` by default).
 
 Proven live: publishing `261` to the IGMP purge-interval `…/set` changed the
 switch from `260` to `261` (confirmed by direct SNMP) and republished it. Config:

@@ -51,7 +51,17 @@ pub struct Config {
 /// `incoming/api`, retained — see [`crate::api`]. Published on every connect
 /// (the broker may have lost its retained store) and again on a live
 /// `outgoing/api_get` press.
-fn publish_api(client: &mqtt::Client, cfg: &Config, mib_module: &str, writable: usize, started: Instant) {
+///
+/// `last_answer` is when the switch last answered a walk; it decides
+/// `presence.online_devices` (see [`crate::api::TRUST_WINDOW`]).
+fn publish_api(
+    client: &mqtt::Client,
+    cfg: &Config,
+    mib_module: &str,
+    writable: usize,
+    started: Instant,
+    last_answer: Option<Instant>,
+) {
     let doc = crate::api::document(&crate::api::Facts {
         broker_host: &cfg.mqtt_host,
         broker_port: cfg.mqtt_port,
@@ -61,6 +71,7 @@ fn publish_api(client: &mqtt::Client, cfg: &Config, mib_module: &str, writable: 
         poll_secs: cfg.poll_secs,
         writable,
         started,
+        last_answer,
     });
     client.publish(&crate::api::api_topic(), doc.to_pretty().as_bytes(), true).ok();
 }
@@ -71,10 +82,12 @@ pub fn spawn(cfg: Config, snmp: Snmp, schema: Arc<UiSchema>, log: Arc<PushLog>) 
     let writables = Arc::new(write::collect_writables(&schema));
     let root = schema.root_oid.clone();
     let started = Instant::now();
+    // Outlives a broker reconnect: the switch's reachability is not the bus's.
+    let last_answer: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
     std::thread::Builder::new()
         .name("snmp-mqtt-bridge".into())
         .spawn(move || loop {
-            match connect_and_run(&cfg, &snmp, &schema, &writables, &log, &root, started) {
+            match connect_and_run(&cfg, &snmp, &schema, &writables, &log, &root, started, &last_answer) {
                 Ok(()) => {}
                 Err(e) => eprintln!("bridge: {e} — retrying in 5s"),
             }
@@ -91,6 +104,7 @@ fn connect_and_run(
     log: &Arc<PushLog>,
     root: &str,
     started: Instant,
+    last_answer: &Arc<Mutex<Option<Instant>>>,
 ) -> Result<(), String> {
     let client_id = format!("apk-snmp-bridge-{}", cfg.host_key);
     let client = mqtt::Client::connect(&cfg.mqtt_host, cfg.mqtt_port, &client_id, cfg.keepalive)?;
@@ -121,7 +135,9 @@ fn connect_and_run(
         .ok();
 
     // The plugin's own description, beside `_describe` (which is the switch's).
-    publish_api(&client, cfg, &schema.module, writables.len(), started);
+    let answered = *last_answer.lock().unwrap();
+    publish_api(&client, cfg, &schema.module, writables.len(), started, answered);
+    let mut published_online = crate::api::online_devices(answered, Instant::now());
 
     // subscribe to write requests: {prefix}/{host}/+/set
     client.subscribe(&format!("{}/{}/+/set", cfg.prefix, cfg.host_key), 1)?;
@@ -147,11 +163,13 @@ fn connect_and_run(
             keepalive: cfg.keepalive,
         };
         let api_module = schema.module.clone();
+        let last_answer = last_answer.clone();
         std::thread::spawn(move || {
             client.clone().run_incoming(|msg| {
                 if msg.topic == crate::api::api_get_topic() {
                     if !msg.retain {
-                        publish_api(&client, &api_cfg, &api_module, writables.len(), started);
+                        let answered = *last_answer.lock().unwrap();
+                        publish_api(&client, &api_cfg, &api_module, writables.len(), started, answered);
                     }
                     return;
                 }
@@ -165,6 +183,7 @@ fn connect_and_run(
     loop {
         match snmp.walk(root) {
             Ok(vbs) => {
+                *last_answer.lock().unwrap() = Some(Instant::now());
                 let mut cache = cache.lock().unwrap();
                 for vb in vbs {
                     let changed = cache.get(&vb.oid).map(|v| v != &vb.value).unwrap_or(true);
@@ -178,6 +197,14 @@ fn connect_and_run(
                 }
             }
             Err(e) => eprintln!("bridge: walk failed: {e}"),
+        }
+        // The retained self-description follows the switch: republish it the
+        // moment the online count flips (answered, or silent past the window).
+        let answered = *last_answer.lock().unwrap();
+        let online = crate::api::online_devices(answered, Instant::now());
+        if online != published_online {
+            publish_api(&client, cfg, &schema.module, writables.len(), started, answered);
+            published_online = online;
         }
         // keepalive
         if last_ping.elapsed() >= Duration::from_secs(cfg.keepalive as u64 / 2) {

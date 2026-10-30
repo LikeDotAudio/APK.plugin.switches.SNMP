@@ -29,12 +29,18 @@
 //! API and never from a port. This engine serves no page: Portal-Gateway
 //! redirects `ui_path` to the NETWORK.Switch softapp (Caddyfile `@snmp_ui`).
 //!
+//! PRESENCE IS MEASURED, NOT ASSUMED. `presence.online_devices` is 1 only
+//! while the switch has ANSWERED a walk within [`TRUST_WINDOW`] (five minutes,
+//! the bench's trust decay); a switch that times out is dead, not "probably
+//! there". The bridge stamps each answered walk and republishes this document
+//! whenever the count flips (`bridge.rs`).
+//!
 //! HONEST NULLS. There is no runner here, so no stall watchdog and no health
 //! file; those fields are `null` rather than a threshold that governs nothing —
 //! the same answer `apk_plugin_api.py` gives.
 
 use crate::schema::Json;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// The module token on the bus.
 pub const TOKEN: &str = "snmp";
@@ -66,6 +72,19 @@ pub fn api_get_topic() -> String {
     format!("{MODULE_ROOT}/{TOKEN}/outgoing/api_get")
 }
 
+/// How long one answered walk keeps the switch counted online. Unreachable is
+/// dead: nothing unverified for five minutes is trusted.
+pub const TRUST_WINDOW: Duration = Duration::from_secs(300);
+
+/// Devices this plugin holds online: the one switch, if it answered within
+/// [`TRUST_WINDOW`] of `now`; otherwise none.
+pub fn online_devices(last_answer: Option<Instant>, now: Instant) -> i64 {
+    match last_answer {
+        Some(t) if now.saturating_duration_since(t) <= TRUST_WINDOW => 1,
+        _ => 0,
+    }
+}
+
 /// What the bridge knows about itself when it publishes.
 pub struct Facts<'a> {
     pub broker_host: &'a str,
@@ -76,6 +95,8 @@ pub struct Facts<'a> {
     pub poll_secs: u64,
     pub writable: usize,
     pub started: Instant,
+    /// When the switch last answered a walk; `None` if it never has.
+    pub last_answer: Option<Instant>,
 }
 
 fn s(v: &str) -> Json {
@@ -167,7 +188,10 @@ pub fn document(f: &Facts) -> Json {
                 ),
             ]),
         ),
-        ("presence".into(), Json::Obj(vec![("online_devices".into(), Json::Num(1))])),
+        (
+            "presence".into(),
+            Json::Obj(vec![("online_devices".into(), Json::Num(online_devices(f.last_answer, Instant::now())))]),
+        ),
         ("selftest".into(), Json::Obj(vec![("engaged".into(), Json::Bool(false))])),
         (
             "topics".into(),
@@ -193,6 +217,7 @@ mod tests {
             poll_secs: 15,
             writable: 3,
             started: Instant::now(),
+            last_answer: None,
         }
     }
 
@@ -201,6 +226,22 @@ mod tests {
             Json::Obj(fields) => fields.iter().map(|(k, _)| k.clone()).collect(),
             _ => vec![],
         }
+    }
+
+    /// A switch that never answered, or last answered longer ago than the
+    /// trust window, is not online — the count is no longer a constant.
+    #[test]
+    fn online_only_while_the_switch_answered_within_the_window() {
+        let now = Instant::now();
+        assert_eq!(online_devices(None, now), 0);
+        assert_eq!(online_devices(Some(now), now), 1);
+        if let Some(stale) = now.checked_sub(TRUST_WINDOW + Duration::from_secs(1)) {
+            assert_eq!(online_devices(Some(stale), now), 0);
+        }
+        let never = document(&facts()).to_pretty();
+        assert!(never.contains("\"online_devices\": 0"), "{never}");
+        let answered = document(&Facts { last_answer: Some(Instant::now()), ..facts() }).to_pretty();
+        assert!(answered.contains("\"online_devices\": 1"), "{answered}");
     }
 
     #[test]
