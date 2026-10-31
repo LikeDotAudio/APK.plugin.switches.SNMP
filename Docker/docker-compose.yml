@@ -33,6 +33,9 @@ name: apk-audio
 # DockTor's K8/plugin-includes.sh fails when it does not (PLAN-3395.01).
 x-apk-plugin: true
 
+include:
+  - path: "../../../DISCOVERY.Engine/Docker/plugin-volumes.yml"
+
 services:
   snmp:
     extends:
@@ -68,16 +71,8 @@ services:
 
 # Declared exactly as plugin-base.yml declares them: include: refuses one
 # resource declared two ways (plugin-includes.sh `drift`).
+# THE TWO SHARED VOLUMES (apk-audio-logs, apk-audio-mac-lookup-cache) are
+# declared once, in the engine's plugin-volumes.yml (included above); only this
+# plugin's own state volume is declared here.
 volumes:
-  apk-audio-logs:
-    name: apk-audio-logs
-    driver: local
-    driver_opts:
-      type: none
-      o: bind
-      device: "${APKAUDIO_REPO:-${PWD}}/Documentation/LOGS"
-  mac-lookup-cache:
-    name: apk-audio-mac-lookup-cache
-  # The push log's home (`pushlog` in config.ini). Named, so it outlives the
-  # container; declared as the old stack declared it, so the log carries over.
   snmp-state:

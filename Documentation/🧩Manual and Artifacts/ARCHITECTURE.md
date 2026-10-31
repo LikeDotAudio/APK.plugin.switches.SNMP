@@ -1,21 +1,23 @@
 # PLUGIN.SNMP architecture
 
-Crate `apkaudio-mib` 0.1.0 (`SRC/`), **its own workspace with its own `Cargo.lock`** — not a member
-of `DISCOVERY.Engine/SRC` (`plugin-includes.sh` sees the `[workspace]` table and skips it). Three
-parts in one process, `switch-gui`: the MIB → UI **switch engine**, the live **SNMP gateway** + JSON
-**API**, and the **MQTT ↔ SNMP bridge** with its `incoming/api` document. The **only UI** is the
-`NETWORK.Switch` softapp (`PODS/POD.THIN/Softapps/HARDWARE_AND_NETWORK/NETWORK.Switch/SWITCH`, MIB
-tab `js/tabs/mib.js`), which reaches it through Portal-Gateway at **`/plugins/snmp/api/`**.
+Crate `apkaudio-mib` 0.2.0 (`SRC/`), **a plugin on `apk-plugin-runner`** like every other: a member of
+the `DISCOVERY.Engine/SRC` workspace (`members/PLUGIN.SNMP`), built into the shared plugin image
+`apk-plugins:local`, binary `apk-snmp` (`apk_plugin_runner::main!(token = "snmp", run =
+[run_bridge_agent, run_http_agent])`). Two agents in one process: the **SNMP → MQTT bridge** and the
+live **SNMP gateway** + JSON **API**, both over the MIB → UI **switch engine** (`parse.rs`,
+`schema.rs`, still crate-free). The **only UI** is the `NETWORK.Switch` softapp
+(`PODS/POD.THIN/Softapps/HARDWARE_AND_NETWORK/NETWORK.Switch/SWITCH`, MIB tab `js/tabs/mib.js`), which
+reaches the API through Portal-Gateway at **`/plugins/snmp/api/`**.
 
 ← [Manual and Artifacts](INDEX.md) · [Repo README](../../README.md)
 
 ## Use
 
 ```sh
-cd SRC && cargo test                                   # 30 tests (22 lib, 1 switch-gui, 7 real MIB)
+cd PODS/POD.THICK/DISCOVERY.Engine/SRC && cargo test -p apkaudio-mib    # 34 lib + 7 real MIB
+cd PODS/POD.THICK/PLUGINS/PLUGIN.SNMP/SRC && cargo test                 # same, standalone (local [patch] from plugin_standalone.py)
 cargo run --bin mib-schema -- tests/fixtures/TEG-240WS-MIB-v1.00.mib --outline
-cargo run --bin switch-gui -- --mib tests/fixtures/TEG-240WS-MIB-v1.00.mib --host 44.44.44.155
-curl -s http://127.0.0.1:8140/plugins/snmp/api/schema | head
+curl -s https://apk.local/plugins/snmp/api/schema | head
 mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 ```
 
@@ -25,14 +27,16 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 |---|---|
 | `lib.rs` | the model: `Mib`, `Object`, `Access` |
 | `parse.rs` | `.mib` text → `Mib` |
-| `schema.rs` | `Mib` → `UiSchema` (tabs, fields, grids) and the small `Json` writer |
+| `schema.rs` | `Mib` → `UiSchema` (tabs, fields, grids; `schemaVersion` first) and the small `Json` writer; OID handling arc by arc (LIB.SNMP's grammar, test `oids_follow_lib_snmp_s_grammar`) |
 | `snmp.rs` | `Snmp::get` / `walk` / `set` over net-snmp; `set_kind` (widget → SET type, refuses read-only) |
 | `http.rs` | std-only HTTP/1.1 server, query and flat-JSON body parsing |
-| `mqtt.rs` | std-only MQTT 3.1.1 client |
-| `bridge.rs` | poll → publish-on-change (read-only: no write topic); `publish_api` |
-| `write.rs` | THE write path: `collect_writables` / `find_writable` (the schema decides), `confirmed_write` (read → SET → read back → log, refused when the log cannot be opened), `PushLog` (JSON Lines, served as `{"entries":[…]}`) |
-| `api.rs` | the 12-key `incoming/api` document (`build.contract_version` = `CONTRACT_VERSION`, `config.value.snmp.ui_path` / `api_path` from `ROUTER_PREFIX`; `presence.online_devices` from the last answered walk within `TRUST_WINDOW`); `incoming/api` / `outgoing/api_get` topics |
-| `bin/switch-gui.rs` | config (argv → env → default), `local_path`, `route`, the `api_*` handlers |
+| `settings.rs` | `[snmp]` in `config.ini` (or `APK_PLUGIN_CONFIG`) → `Settings`; communities from `SNMP_RO`/`SNMP_RW` only |
+| `identity.rs` | who the switch IS: serial or base MAC from the standard MIBs → contract device id |
+| `bridge.rs` | `run_bridge_agent`: the runner's `Session`, walk → publish-on-change under `Device/<deviceId>/<oid>`, presence, agent state; no write topic |
+| `gateway.rs` | `run_http_agent`: the JSON API routes |
+| `write.rs` | THE write path: `collect_writables` / `find_writable` (the schema decides), `confirmed_write` (read → SET → read back → log, refused when the log cannot be opened), `PushLog` |
+| `self_test.rs` | module `snmp` self test (`outgoing/selftest_run`) |
+| `bin/apk-snmp.rs` | the runner entry point |
 | `bin/mib-schema.rs` | CLI: a MIB as outline, model or JSON schema |
 
 ## The API (bare or under `/plugins/snmp`)
@@ -48,20 +52,32 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 | `POST /api/set {oid,value,host}` | refuse an OID the schema does not make writable (a `widget`, if sent, is checked), add `.0` to a scalar (`scalar_instance`), then `confirmed_write`: read the old value, SET with the RW community, read back, append to the push log; returns `{ok,value,old_value,logged}` — 503 if the log cannot be opened, 502 if the switch refused |
 | `GET /api/pushlog` | every write, `{"entries":[…]}` oldest first — OsApi `/pushlog`'s shape, plus `read_back`, `widget`, `via` (`http`; older lines may say `bus`) |
 
-## On the bus (with `MQTT_HOST` set; prefix `MQTT_PREFIX`, default `APK.audio/System/Protocols/snmp`)
+## On the bus
 
-| Topic | Retained | What |
+| Topic (`APK.audio/System/Protocols/snmp/…`) | Retained | What |
 |---|---|---|
-| `{host}/{oid}` | yes | a parameter, published when it changed (every `POLL_SECS`) |
-| `{host}/_describe` | yes | the switch description |
-| `incoming/api` | yes | the plugin's 12-key self-description, with `build.contract_version` and `config.value.snmp.ui_path` (`/plugins/snmp/ui/`) / `api_path` (`/plugins/snmp/api/`); `GET /plugins` on the node lists it |
-| `outgoing/api_get` | — | refresh press for `incoming/api` |
+| `Device/<deviceId>/<oid>` | yes | a parameter, published when it changed (every `poll_s`); `<deviceId>` from serial/base MAC, never the address |
+| `Device/<deviceId>/_describe` | yes | the switch description |
+| `incoming/api`, `config`, `incoming/state` (+ will) | yes | the runner's — `build.contract_version` is `apkaudio_contracts::CONTRACT_VERSION`; `config.value.snmp.ui_path` is the NETWORK.Switch softapp page, `api_path` `/plugins/snmp/api/` |
+| `Discovery/snmp/<deviceId>` | yes | presence, through the runner's tracker (`presence_protocols = snmp`) |
 
 ## Runtime
 
-`Docker/Dockerfile` builds `switch-gui` in `rust:1.94-bookworm` and runs it on `debian:bookworm-slim`
-with `snmp` installed and the TEG-240WS MIB at `/app/mib/`. `Docker/docker-compose.yml`: service
-`snmp`, image `switch-gui:local`, container `Plugin-SNMP`, port 8140 on the compose network only,
-profile `switches`, `x-apk-plugin: true`, named volume `snmp-state` at `/var/lib/apkaudio/snmp` holding
-the push log (`PUSHLOG_FILE=/var/lib/apkaudio/snmp/pushlog.jsonl`) — `include:`d by `DISCOVERY.Engine/Docker/docker-compose.yml`.
+Built in `DISCOVERY.Engine/Docker/Dockerfile` (plugins stage: `snmp` installed, the TEG-240WS MIB at
+`/opt/apk/mib/`). `Docker/docker-compose.yml`: service `snmp`, `extends: plugin-bridge`
+(`DISCOVERY.Engine/Docker/plugin-base.yml`), container `Plugin-SNMP`, port 8140 on the compose
+network only, profile `switches`, `x-apk-plugin: true`, shared volumes by `include:` of the engine's
+`plugin-volumes.yml`, its own volume `snmp-state` at `/var/lib/apkaudio/snmp` (the push log).
 DockTor reads its purpose and its one endpoint (`https://apk.local/plugins/snmp/api/`) from labels.
+
+## Beside PLUGIN.TRENDNET — who owns what
+
+| | PLUGIN.SNMP (`apkaudio-mib`) | PLUGIN.TRENDNET |
+|---|---|---|
+| Job | MIB-driven configuration engine for ANY switch: read **and write** (confirmed, logged) | read-only fixed-OID publisher of one switch's standard tables |
+| Topics | `…/snmp/Device/<deviceId>/<oid>` (every MIB object, by OID) | `…/trendnet/Device/<deviceId>/{device,ports,vlans,state}` |
+| UI | NETWORK.Switch MIB tab | none of its own |
+
+Each owns its own protocol tree; neither writes the other's. Both key a switch by MAC/serial, so
+the same box is the same device id family-wise. The shared piece is the OID grammar, LIB.SNMP's
+`Oid`, which both crates follow (and will import once LIB.SNMP is published standalone).

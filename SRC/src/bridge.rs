@@ -36,11 +36,11 @@ use crate::schema::{self, UiSchema};
 use crate::self_test::MODULE;
 use crate::settings::Settings;
 use apkaudio_contracts::agent_state::AgentReport;
+use apk_plugin_runner::session::Session;
 use apkaudio_contracts::topics::{self, TopicError};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 /// The path head under the protocol: a thing on the far end of a wire, the
 /// head NETGEAR, TRENDNET, VISA and PTP already use.
@@ -103,31 +103,19 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
     let writable = crate::write::collect_writables(&schema).len();
     let snmp = settings.snmp();
 
-    let client_id = format!("apkaudio-snmp-bridge-{}", std::process::id());
-    let mut options = rumqttc::MqttOptions::new(client_id, mqtt_host, mqtt_port);
-    options.set_keep_alive(Duration::from_secs(30));
-    if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
-        options.set_credentials(username, password);
-    }
-    let (client, mut connection) = rumqttc::Client::new(options, 256);
     // A (re)connect may follow a broker that lost its retained store: the
     // loop below restates everything it holds when this flag is raised.
     let connected = Arc::new(AtomicBool::new(false));
-    {
+    // The runner's one session constructor: credentials, keep-alive, a client
+    // id unique per node and process, and the paced broker backoff.
+    let client = {
         let connected = connected.clone();
-        std::thread::spawn(move || {
-            apkaudio_contracts::broker_backoff::drain(
-                MODULE,
-                connection.iter(),
-                |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
-                |event| {
-                    if let rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) = event {
-                        connected.store(true, Ordering::Relaxed);
-                    }
-                },
-            );
-        });
-    }
+        Session::new(MODULE, "bridge").to(mqtt_host, mqtt_port).capacity(256).spawn_drained_with(move |event| {
+            if let rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) = event {
+                connected.store(true, Ordering::Relaxed);
+            }
+        })
+    };
     println!(
         "🔌 [{MODULE}] bridge: {} via {} — walking {} every {}s",
         snmp.host,

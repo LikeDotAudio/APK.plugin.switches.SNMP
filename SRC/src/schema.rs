@@ -311,8 +311,9 @@ fn product_root(mib: &Mib) -> (String, String) {
         if oid.is_empty() {
             continue;
         }
-        if lcp == *oid || lcp.starts_with(&format!("{oid}.")) {
-            if best.as_ref().map(|(_, bo)| oid.len() > bo.len()).unwrap_or(true) {
+        if starts_with(&lcp, oid) {
+            let depth = |o: &str| arcs(o).map_or(0, |a| a.len());
+            if best.as_ref().map(|(_, bo)| depth(oid) > depth(bo)).unwrap_or(true) {
                 best = Some((name.clone(), oid.clone()));
             }
         }
@@ -320,16 +321,39 @@ fn product_root(mib: &Mib) -> (String, String) {
     best.unwrap_or((String::new(), lcp))
 }
 
+// ── OID grammar ────────────────────────────────────────────────────────────
+//
+// ARC BY ARC, NEVER BY TEXT. These are LIB.SNMP's `Oid` rules (`parse`,
+// `starts_with`, `is_child_of`, `longest_prefix`, `Ord`) in the few lines this
+// crate needs, held to the same vectors by `oids_follow_lib_snmp_s_grammar`.
+// A text prefix test reads `1.3.6.1.40` as a child of `1.3.6.1.4`; arcs do
+// not. They become `apkaudio_snmp::Oid` once LIB.SNMP is published standalone
+// (a git dependency; this crate takes nothing by path).
+
+/// The arcs of a dotted OID (leading/trailing dot optional), or `None` when
+/// any arc is not a decimal `u32` — LIB.SNMP's `Oid::parse`.
+fn arcs(oid: &str) -> Option<Vec<u32>> {
+    let t = oid.trim().trim_start_matches('.').trim_end_matches('.');
+    if t.is_empty() {
+        return None;
+    }
+    t.split('.').map(|a| if a.is_empty() || !a.bytes().all(|b| b.is_ascii_digit()) { None } else { a.parse().ok() }).collect()
+}
+
+/// `oid` is `prefix` or below it, arc by arc.
+fn starts_with(oid: &str, prefix: &str) -> bool {
+    match (arcs(oid), arcs(prefix)) {
+        (Some(o), Some(p)) => o.len() >= p.len() && o[..p.len()] == p[..],
+        _ => false,
+    }
+}
+
 /// Is `oid` exactly one level below `parent`?
 fn is_child_of(oid: &str, parent: &str) -> bool {
-    if parent.is_empty() || oid.len() <= parent.len() {
-        return false;
+    match (arcs(oid), arcs(parent)) {
+        (Some(o), Some(p)) => o.len() == p.len() + 1 && o[..p.len()] == p[..],
+        _ => false,
     }
-    let Some(rest) = oid.strip_prefix(parent) else {
-        return false;
-    };
-    let rest = rest.strip_prefix('.').unwrap_or(rest);
-    !rest.is_empty() && !rest.contains('.')
 }
 
 /// Put a field in the section whose OID is the longest prefix of the field's.
@@ -352,8 +376,8 @@ fn best_section(sections: &[Section], oid: &str) -> Option<usize> {
         if s.oid.is_empty() {
             continue;
         }
-        if oid == s.oid || oid.starts_with(&format!("{}.", s.oid)) {
-            let l = s.oid.len();
+        if starts_with(oid, &s.oid) {
+            let l = arcs(&s.oid).map_or(0, |a| a.len());
             if best.map(|(_, bl)| l > bl).unwrap_or(true) {
                 best = Some((i, l));
             }
@@ -362,9 +386,10 @@ fn best_section(sections: &[Section], oid: &str) -> Option<usize> {
     best.map(|(i, _)| i)
 }
 
-/// Numeric-aware sort key for an OID so `.2.11.3` sorts before `.2.11.22`.
-fn oid_key(oid: &str) -> Vec<u64> {
-    oid.split('.').filter_map(|p| p.parse().ok()).collect()
+/// SNMP arc order (LIB.SNMP's `Ord`) so `.2.11.3` sorts before `.2.11.22`;
+/// an unreadable OID sorts first rather than silently among the readable.
+fn oid_key(oid: &str) -> Vec<u32> {
+    arcs(oid).unwrap_or_default()
 }
 
 /// `companyIgsGroup` → `igs`; `igsSystem` → `igs-system`. A stable id for the
@@ -548,6 +573,12 @@ fn pad(out: &mut String, indent: usize) {
     }
 }
 
+/// The UI schema's shape version, the first key of [`UiSchema::to_json`].
+/// The NETWORK.Switch softapp renders this document from another repo, so a
+/// renamed or removed key (or one that changes meaning) bumps it; an added
+/// key does not.
+pub const UI_SCHEMA_VERSION: u32 = 1;
+
 impl UiSchema {
     /// Serialise to the JSON a front-end consumes.
     pub fn to_json(&self) -> Json {
@@ -618,6 +649,7 @@ impl UiSchema {
             ])
         };
         Json::Obj(vec![
+            ("schemaVersion".into(), Json::Num(UI_SCHEMA_VERSION as i64)),
             ("module".into(), Json::Str(self.module.clone())),
             ("rootName".into(), Json::Str(self.root_name.clone())),
             ("rootOid".into(), Json::Str(self.root_oid.clone())),
@@ -653,6 +685,37 @@ pub fn schema_json(src: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    /// The rendered schema says its shape version first.
+    #[test]
+    fn the_ui_schema_carries_its_version() {
+        let schema = UiSchema { module: "m".into(), root_name: String::new(), root_oid: String::new(), sections: vec![] };
+        let text = schema.to_json().to_pretty();
+        assert!(text.contains("\"schemaVersion\": 1") || text.contains("\"schemaVersion\":1"), "{text}");
+    }
+
+
+    /// LIB.SNMP's `Oid` vectors, so this crate's grammar and the one it will
+    /// converge on cannot disagree.
+    #[test]
+    fn oids_follow_lib_snmp_s_grammar() {
+        assert_eq!(arcs("1.3.6.1.2.1.1.1.0"), Some(vec![1, 3, 6, 1, 2, 1, 1, 1, 0]));
+        assert_eq!(arcs(".1.3.6."), Some(vec![1, 3, 6]), "leading/trailing dot optional");
+        assert_eq!(arcs("1..3"), None);
+        assert_eq!(arcs("1.x.3"), None);
+        assert_eq!(arcs("1.4294967296"), None, "an arc above u32");
+        assert_eq!(arcs(""), None);
+        assert!(is_child_of("1.3.6.1.4.1", "1.3.6.1.4"));
+        assert!(!is_child_of("1.3.6.1.40", "1.3.6.1.4"), "a text prefix is not an arc prefix");
+        assert!(!is_child_of("1.3.6.1.4.1.2", "1.3.6.1.4"), "two levels down");
+        assert!(!is_child_of("1.3.6.1.4", "1.3.6.1.4"));
+        assert!(starts_with("1.3.6.1.4", "1.3.6.1.4"));
+        assert!(!starts_with("1.3.6.1.40.2", "1.3.6.1.4"));
+        let mut v = vec!["1.3.6.1.2.11.22", "1.3.6.1.2.11.3", "1.3.6.1.2.2"];
+        v.sort_by(|a, b| oid_key(a).cmp(&oid_key(b)));
+        assert_eq!(v, ["1.3.6.1.2.2", "1.3.6.1.2.11.3", "1.3.6.1.2.11.22"]);
+    }
+
     use super::*;
     use crate::parse::parse;
 

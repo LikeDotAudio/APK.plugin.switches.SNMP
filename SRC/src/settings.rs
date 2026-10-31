@@ -19,7 +19,8 @@ pub const CONFIG_INI: &str = include_str!("../config.ini");
 
 /// The gateway prefix this plugin lives under on the node's one published port
 /// (`/plugins/<token>`). Portal-Gateway keeps it on the path, so the routes
-/// strip it themselves; `ui_path` and `api_path` must sit under it.
+/// strip it themselves; `api_path` must sit under it. `ui_path` is the
+/// NETWORK.Switch softapp's own page (any absolute path).
 pub const ROUTER_PREFIX: &str = "/plugins/snmp";
 
 /// Every tunable, from `[snmp]`.
@@ -117,7 +118,13 @@ impl Settings {
             snmp_retries: whole("snmp_retries")? as u32,
             http_bind,
             pushlog: get("pushlog")?,
-            ui_path: under_prefix("ui_path")?,
+            ui_path: {
+                let v = get("ui_path")?;
+                if !v.starts_with('/') || v.contains("://") {
+                    return Err(format!("ui_path = {v} is not an absolute path on this node"));
+                }
+                v
+            },
             api_path: under_prefix("api_path")?,
         })
     }
@@ -150,7 +157,8 @@ mod tests {
     fn the_compiled_in_config_parses() {
         let s = Settings::from_ini(CONFIG_INI).expect("config.ini parses");
         assert_eq!(s.poll, Duration::from_secs(15));
-        assert_eq!(s.ui_path, "/plugins/snmp/ui/");
+        // W07 #14: the UI is the softapp itself, not a gateway redirect.
+        assert_eq!(s.ui_path, "/APK:Softapps/HARDWARE_AND_NETWORK/NETWORK.Switch/SWITCH/index.html");
         assert_eq!(s.api_path, "/plugins/snmp/api/");
         assert!(s.mib_file.ends_with(".mib"));
     }
@@ -170,8 +178,10 @@ mod tests {
         }
         let zero = CONFIG_INI.replace("poll_s = 15", "poll_s = 0");
         assert!(Settings::from_ini(&zero).is_err());
-        let outside = CONFIG_INI.replace("ui_path = /plugins/snmp/ui/", "ui_path = /ui/");
-        assert!(Settings::from_ini(&outside).unwrap_err().contains("ui_path"));
+        let relative = CONFIG_INI.replace("ui_path = /APK:Softapps", "ui_path = APK:Softapps");
+        assert!(Settings::from_ini(&relative).unwrap_err().contains("ui_path"));
+        let outside = CONFIG_INI.replace("api_path = /plugins/snmp/api/", "api_path = /api/");
+        assert!(Settings::from_ini(&outside).unwrap_err().contains("api_path"));
     }
 
     #[test]

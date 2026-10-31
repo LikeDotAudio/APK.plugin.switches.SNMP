@@ -24,10 +24,10 @@ code names a vendor; TEG-240WS is only the first fixture.
 
 |  |  |
 |---|---|
-| **Crate** | `apkaudio-mib` (zero dependencies, own workspace) |
+| **Crate** | `apkaudio-mib` 0.2.0 — a plugin on `apk-plugin-runner` (DISCOVERY.Engine member `members/PLUGIN.SNMP`); the MIB engine itself needs no crate |
 | **Library** | `parse::parse(src) -> Mib`, `schema::build(&Mib) -> UiSchema`, `UiSchema::to_json()`, `snmp::Snmp`, `http` |
-| **Binaries** | `mib-schema <file.mib> [--outline\|--model\|--json]` · `switch-gui --mib <f> --host <ip>` |
-| **Tests** | 22 lib unit + 1 `switch-gui` + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (30 total, `cargo test --manifest-path SRC/Cargo.toml`) |
+| **Binaries** | `mib-schema <file.mib> [--outline\|--model\|--json]` · `apk-snmp` (the container entry: bridge + gateway agents) |
+| **Tests** | 34 lib + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (`cargo test -p apkaudio-mib` in `DISCOVERY.Engine/SRC`, or `cd SRC && cargo test`) |
 | **Proven live** | GET / WALK / SET against TEG-240WS at 44.44.44.155 |
 
 ## The mapping (mechanical, so it generalises)
@@ -57,25 +57,21 @@ cargo run --bin mib-schema -- tests/fixtures/TEG-240WS-MIB-v1.00.mib --outline
 cargo run --bin mib-schema -- tests/fixtures/TEG-240WS-MIB-v1.00.mib   # full JSON schema
 ```
 
-## The gateway + API — `switch-gui`
+## The gateway + API — `run_http_agent`
 
-The `switch-gui` binary is the engine in one process: it parses a MIB into the
-schema and proxies live SNMP to the switch as a JSON API. It serves no page
-(the name is historical; the image is still `switch-gui:local`).
-
-```sh
-switch-gui --mib tests/fixtures/TEG-240WS-MIB-v1.00.mib --host 44.44.44.155
-#   → API on http://0.0.0.0:8140/api/…  (the UI is the NETWORK.Switch softapp)
-```
+`apk-snmp` runs two agents under the runner: the gateway (`src/gateway.rs`)
+parses the MIB into the schema once and proxies live SNMP to the switch as a
+JSON API on `http_bind` (8140, compose network only). It serves no page.
 
 Every route answers both bare (`/api/schema`) and under the router prefix
 (`/plugins/snmp/api/schema`), so the Traffic-Router may proxy with or without
-stripping `/plugins/snmp` (`local_path()` in `src/bin/switch-gui.rs`).
+stripping `/plugins/snmp`.
 
-Config is argv → env → default: `--mib`/`MIB_FILE`, `--host`/`SWITCH_HOST`,
-`--ro`/`SNMP_RO` (default `public`), `--rw`/`SNMP_RW` (default `private`),
-`--bind`/`BIND` (default `0.0.0.0:8140`), `--pushlog`/`PUSHLOG_FILE` (default
-`/var/lib/apkaudio/snmp/pushlog.jsonl`, on the `snmp-state` volume in the container). Endpoints:
+Config is `[snmp]` in `SRC/config.ini` (`switch_host`, `mib_file`, `poll_s`,
+`snmp_timeout_s`, `snmp_retries`, `http_bind`, `pushlog`, `ui_path`,
+`api_path`; replace the file with `APK_PLUGIN_CONFIG`). The communities are NOT
+in it: `SNMP_RO` / `SNMP_RW` from the environment (factory defaults
+`public` / `private`). Endpoints:
 
 | route | does |
 |---|---|
@@ -109,48 +105,38 @@ the diff and the "are you sure" — is the softapp's `mibSet` confirm.
 
 ## The bus bridge (SNMP → MQTT, read-only)
 
-Set `MQTT_HOST` and the plugin also becomes a bus citizen — it publishes, it
-never writes:
+`run_bridge_agent` (`src/bridge.rs`) is a bus citizen through the runner's
+`Session` — it publishes, it never writes:
 
-- **Broadcast** — every `POLL_SECS` the whole device subtree is walked and each
-  parameter is published RETAINED at `APK.audio/System/Protocols/snmp/{host}/{oid}`,
-  but only when its value CHANGED (state, not a heartbeat). A `_describe` doc
-  sits at `…/{host}/_describe`.
-- **No write path** — the bridge subscribes to nothing but `outgoing/api_get`.
-  The doctrine *A frame may not write to hardware* forbids a topic an agent
-  subscribes to as a write path, so the old `…/{host}/{oid}/set` topic was
-  removed (owner decision 2026-10-30, LOOSE-snmp-bus-set). A write is
-  `POST /api/set`, after the softapp shows a person the diff; the poll then
-  republishes the new value on the bus.
-- **Self-description** — `APK.audio/System/Protocols/snmp/incoming/api`,
-  retained: the same twelve keys every plugin publishes (`src/api.rs`), with
-  `build.contract_version` (the contracts crate's version, spelled and checked
-  by a test) and the gateway paths at `config.value.snmp.ui_path`
-  (`/plugins/snmp/ui/`, redirected to the NETWORK.Switch softapp) and
-  `config.value.snmp.api_path` (`/plugins/snmp/api/`) — AES67's shape, so an app
-  finds the UI from `GET /plugins`, never from a port. `presence.online_devices`
-  is measured: 1 only while the switch answered a walk in the last five minutes
-  (`TRUST_WINDOW`), else 0 — the document is republished when it flips.
-  `build.image_rev` is the compose's `APK_IMAGE_REV` (`unstamped` by default).
-
-Config:
-`MQTT_HOST` / `MQTT_PORT` / `MQTT_PREFIX` / `POLL_SECS` (or `--mqtt` / `--mqtt-port`
-/ `--prefix` / `--poll`). The MQTT client is a minimal std-only 3.1.1 client
-(`src/mqtt.rs`), keeping the zero-dependency, offline-build promise.
+- **Broadcast** — every `poll_s` the whole device subtree is walked and each
+  parameter is published RETAINED at
+  `APK.audio/System/Protocols/snmp/Device/<deviceId>/<oid>`, only when its value
+  CHANGED. `<deviceId>` is the switch's serial or base MAC (`src/identity.rs`),
+  never its address. A `_describe` doc sits at `…/Device/<deviceId>/_describe`.
+- **No write path** — the bridge subscribes to nothing (owner decision
+  2026-10-30, LOOSE-snmp-bus-set). A write is `POST /api/set`, after the
+  softapp shows a person the diff; the poll then republishes the new value.
+- **Self-description** — the runner's `incoming/api`, `config` and
+  `incoming/state` will; `build.contract_version` is the contracts crate's own
+  constant. `config.value.snmp.ui_path` is the NETWORK.Switch softapp page
+  (`/APK:Softapps/HARDWARE_AND_NETWORK/NETWORK.Switch/SWITCH/index.html`) and
+  `api_path` `/plugins/snmp/api/`, so an app finds both from `GET /plugins`.
+  Presence (`Discovery/snmp/<deviceId>`) is the runner's tracker: a switch not
+  re-verified within five minutes is offline.
 
 ## How a request flows
 
 1. The softapp's MIB tab calls `${SNMP_BASE}api/…` (default `/plugins/snmp/`).
 2. The Traffic-Router (Caddy) proxies `/plugins/snmp/api/*` to `snmp:8140` with the prefix kept.
 3. `http::serve` parses the request; `route()` strips the router prefix
-   (`local_path()`) and dispatches.
+   and dispatches (`src/gateway.rs`).
 4. `api/schema` returns the schema built once at start (`parse::parse` →
    `schema::build`). `api/get` / `api/walk` drive `snmp.rs` with the RO
    community. `api/set` refuses an OID the schema does not make
    writable (`write::find_writable`), adds `.0` to a scalar's object OID
    (`scalar_instance`) and hands it to `write::confirmed_write`, which reads,
    SETs with the RW community, reads back and appends to the push log.
-5. Separately, with `MQTT_HOST` set, `bridge.rs` polls the subtree and publishes
+5. Separately, `bridge.rs` polls the subtree and publishes
    changes to the bus (below); it never writes.
 
 ## The rules it keeps
@@ -160,7 +146,7 @@ Config:
 - No write without a record: every SET is in the push log, or it is refused.
 - One process fronts many switches: `?host=` / a `host` field overrides the
   default per request.
-- Zero dependencies; builds and tests offline.
+- The bus plumbing is the runner's; the MIB engine needs no crate; builds and tests offline from the locked workspace.
 
 ## DockTor
 
@@ -173,8 +159,7 @@ which `K8/purpose.sh` and `K8/endpoints.sh` read with `docker inspect`.
 ## Where this fits
 
 The reusable core of the MIB-driven switch UI (goal set 2026-09-25: read+write,
-Rust engine, live SNMP gateway). Zero dependencies and detached from the
-discovery workspace so it builds and tests offline. Status:
+Rust engine, live SNMP gateway). Status:
 
 1. **MIB → UI schema** — ✅ done, tested, matches the switch's real tabs.
 2. **SNMP gateway** — ✅ done, GET/WALK/SET proven live.
@@ -185,16 +170,13 @@ discovery workspace so it builds and tests offline. Status:
 
 Engine + gateway + API are built and proven live; the UI is the softapp. What's left, in order:
 
-1. ✅ **Containerised as its own pod-root stack** — `Docker/Dockerfile` +
-   `Docker/docker-compose.yml`, image `switch-gui:local`, container
-   `Plugin-SNMP` listening on 8140, `net-snmp` in the runtime. Live SNMP
-   GET/WALK/SET to `44.44.44.155` proven from inside the container. It is a SEPARATE container from `PLUGIN.TRENDNET`:
-   that plugin (`trendnet-agent`) is the headless SNMP→MQTT publisher (one per
-   switch, read-only, no web page); this is the config engine (read+write,
-   MIB-driven, any switch) behind the NETWORK.Switch UI.
-2. **Make the crate workspace member #36** of `discovery/SRC` — add the
-   `apkaudio-contracts` dependency and the PLAN-459.01 `self_test.rs` the census
-   requires, so it builds in the shared lane.
+1. ✅ **A plugin like the others** — on `apk-plugin-runner`, built in the shared
+   plugin image, container `Plugin-SNMP` on 8140 (compose network only). A
+   SEPARATE container from `PLUGIN.TRENDNET` (read-only fixed-table publisher);
+   this is the read+write, MIB-driven engine behind NETWORK.Switch (see
+   ARCHITECTURE "Beside PLUGIN.TRENDNET").
+2. ✅ **Workspace member** of `DISCOVERY.Engine/SRC` with `self_test.rs` and
+   `config.ini` (03d4ed6; the engine half lands with W02).
 3. **Native BER SNMP** in `snmp.rs`, replacing the net-snmp shell-out, so the
    container needs no external binary.
 4. **`PortList` port-picker** widget (today it renders read-only), and richer
