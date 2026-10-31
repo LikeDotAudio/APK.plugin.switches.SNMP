@@ -28,7 +28,7 @@ code names a vendor; TEG-240WS is only the first fixture.
 | **Library** | `parse::parse(src) -> Mib`, `schema::build(&Mib) -> UiSchema`, `UiSchema::to_json()`, `snmp::Snmp`, `http` |
 | **Binaries** | `mib-schema <file.mib> [--outline\|--model\|--json]` · `apk-snmp` (the container entry: bridge + gateway agents) |
 | **Tests** | 34 lib + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (`cargo test -p apkaudio-mib` in `DISCOVERY.Engine/SRC`, or `cd SRC && cargo test`) |
-| **Proven live** | GET / WALK / SET against TEG-240WS at 44.44.44.155 |
+| **Proven live** | GET / WALK / SET against TEG-240WS (MAC 00:14:D1:1E:A0:5F), a DHCP lease: 44.44.44.155 at first, 44.44.44.161 since 2026-10-31 (`switch_host` in config.ini) |
 
 ## The mapping (mechanical, so it generalises)
 
