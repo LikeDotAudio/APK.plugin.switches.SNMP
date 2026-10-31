@@ -26,8 +26,8 @@
 //! ```
 //!
 //! EVERY WRITE IS CONFIRMED AND LOGGED (doctrine "A frame may not write to
-//! hardware"). `POST /api/set` and the bus bridge's `…/set` both go through
-//! `apkaudio_mib::write::confirmed_write`: the schema decides what is writable,
+//! hardware"). `POST /api/set` is the only write path — the bus bridge only
+//! publishes — and it goes through `apkaudio_mib::write::confirmed_write`: the schema decides what is writable,
 //! the switch is read before and after, and one line lands in the push log —
 //! or, when the log cannot be opened, the write is refused before SNMP.
 //! `GET /api/pushlog` answers `{"entries":[…]}`, the shape OsApi's `/pushlog`
@@ -91,7 +91,7 @@ fn main() {
     let log = Arc::new(PushLog::new(&cfg.pushlog));
     eprintln!("switch-gui: push log {}", log.path().display());
 
-    // The bus half: broadcast discovered parameters and apply set requests.
+    // The bus half: broadcast discovered parameters (read-only, never a write).
     // Off unless a broker is named, so the GUI runs standalone with no broker.
     if let Some(mqtt_host) = cfg.mqtt_host.clone() {
         bridge::spawn(
@@ -105,7 +105,6 @@ fn main() {
             },
             snmp.clone(),
             schema.clone(),
-            log.clone(),
         );
         eprintln!(
             "switch-gui: bus bridge on {}:{} → {}/{}/",

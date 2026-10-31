@@ -44,7 +44,7 @@ services:
       MIB_FILE: "/app/mib/TEG-240WS-MIB-v1.00.mib"
       BIND: "0.0.0.0:8140"
       # The bus half: broadcast every discovered parameter under
-      # APK.audio/System/Protocols/snmp/{host}/ and apply .../set writes. The
+      # APK.audio/System/Protocols/snmp/{host}/ (read-only: no write topic). The
       # broker is the bench Mosquitto on the host; a bridge container reaches it
       # through host-gateway (below). Unset MQTT_HOST to run the GUI alone.
       # The broker by name on the compose network, not the host port (PLAN-3378.01).
@@ -52,7 +52,7 @@ services:
       MQTT_PORT: "1883"
       MQTT_PREFIX: "APK.audio/System/Protocols/snmp"
       POLL_SECS: "15"
-      # THE PUSH LOG — every write to the switch, HTTP or bus, one JSON line
+      # THE PUSH LOG — every write to the switch (POST /api/set), one JSON line
       # each (src/write.rs; doctrine "A frame may not write to hardware").
       # On the state volume so a recreate does not erase who changed what.
       PUSHLOG_FILE: "/var/lib/apkaudio/snmp/pushlog.jsonl"

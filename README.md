@@ -96,30 +96,32 @@ target a different switch with `?host=`, so one server fronts many switches.
 
 The root doctrine *A frame may not write to hardware* says a write that reaches
 a switch without reaching the push log is a change to hardware with no record of
-who made it. So `POST /api/set` and the bus `…/set` share one path,
+who made it. So `POST /api/set` is the only write path (the bus is never one —
+see below), and it goes through
 `write::confirmed_write` (`src/write.rs`): read the value (`old_value`), SET it,
 read it back, and append one line to the push log — the same fields as OsApi's
 `netgear_switches.log_push()` (`timestamp`, `switch_id`, `switch_host`,
 `endpoint`, `old_value`, `new_value`, `result`) plus `read_back`, `widget` and
-`via` (`http`/`bus`). A failed SET is logged with its error. If the log cannot be
+`via` (`http`; an older log may hold `bus` lines from before the bus `…/set`
+was removed). A failed SET is logged with its error. If the log cannot be
 opened the write is refused with 503 before any SNMP leaves. The page half —
 the diff and the "are you sure" — is the softapp's `mibSet` confirm.
 
-## The bus bridge (MQTT ↔ SNMP)
+## The bus bridge (SNMP → MQTT, read-only)
 
-Set `MQTT_HOST` and the plugin also becomes a bus citizen — two directions, one
-switch:
+Set `MQTT_HOST` and the plugin also becomes a bus citizen — it publishes, it
+never writes:
 
 - **Broadcast** — every `POLL_SECS` the whole device subtree is walked and each
   parameter is published RETAINED at `APK.audio/System/Protocols/snmp/{host}/{oid}`,
   but only when its value CHANGED (state, not a heartbeat). A `_describe` doc
   sits at `…/{host}/_describe`.
-- **Apply** — a message on `…/{host}/{oid}/set` is a write request: the plugin
-  looks the OID up in the MIB-derived schema for its type, does the same
-  confirmed, logged write as the HTTP API (`via: bus` in the push log) and
-  republishes the switch's read-back on the read topic, so the change lands on
-  the switch AND on the bus. A write to a read-only object is refused (an error
-  on `…/{oid}/error`) before it touches the switch.
+- **No write path** — the bridge subscribes to nothing but `outgoing/api_get`.
+  The doctrine *A frame may not write to hardware* forbids a topic an agent
+  subscribes to as a write path, so the old `…/{host}/{oid}/set` topic was
+  removed (owner decision 2026-10-30, LOOSE-snmp-bus-set). A write is
+  `POST /api/set`, after the softapp shows a person the diff; the poll then
+  republishes the new value on the bus.
 - **Self-description** — `APK.audio/System/Protocols/snmp/incoming/api`,
   retained: the same twelve keys every plugin publishes (`src/api.rs`), with
   `build.contract_version` (the contracts crate's version, spelled and checked
@@ -131,8 +133,7 @@ switch:
   (`TRUST_WINDOW`), else 0 — the document is republished when it flips.
   `build.image_rev` is the compose's `APK_IMAGE_REV` (`unstamped` by default).
 
-Proven live: publishing `261` to the IGMP purge-interval `…/set` changed the
-switch from `260` to `261` (confirmed by direct SNMP) and republished it. Config:
+Config:
 `MQTT_HOST` / `MQTT_PORT` / `MQTT_PREFIX` / `POLL_SECS` (or `--mqtt` / `--mqtt-port`
 / `--prefix` / `--poll`). The MQTT client is a minimal std-only 3.1.1 client
 (`src/mqtt.rs`), keeping the zero-dependency, offline-build promise.
@@ -150,7 +151,7 @@ switch from `260` to `261` (confirmed by direct SNMP) and republished it. Config
    (`scalar_instance`) and hands it to `write::confirmed_write`, which reads,
    SETs with the RW community, reads back and appends to the push log.
 5. Separately, with `MQTT_HOST` set, `bridge.rs` polls the subtree and publishes
-   changes to the bus and applies `…/set` messages (below).
+   changes to the bus (below); it never writes.
 
 ## The rules it keeps
 

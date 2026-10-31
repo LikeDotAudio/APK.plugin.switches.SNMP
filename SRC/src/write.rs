@@ -79,7 +79,7 @@ pub fn find_writable<'a>(writables: &'a [Writable], oid: &str) -> Option<&'a Wri
         .max_by_key(|w| w.base_oid.len())
 }
 
-/// The audit trail. One per process, shared by the HTTP API and the bus bridge.
+/// The audit trail. One per process, owned by the HTTP API (the only writer).
 pub struct PushLog {
     path: PathBuf,
     lock: Mutex<()>,
@@ -121,18 +121,18 @@ impl PushLog {
     }
 }
 
-/// Who asked: the HTTP API (the softapp, after its confirm) or a bus `…/set`.
+/// Who asked. Only the HTTP API (the softapp, after a person confirmed the
+/// diff) writes; the bus `…/set` path was removed (LOOSE-snmp-bus-set). The
+/// field stays in the log so an older `"via":"bus"` line still reads.
 #[derive(Clone, Copy, Debug)]
 pub enum Via {
     Http,
-    Bus,
 }
 
 impl Via {
     fn as_str(self) -> &'static str {
         match self {
             Via::Http => "http",
-            Via::Bus => "bus",
         }
     }
 }
@@ -280,12 +280,12 @@ mod tests {
         assert_eq!(log.entries_json(), r#"{"entries":[]}"#, "a refusal is not a push");
 
         let inst = format!("{}.0", w[0].base_oid);
-        assert!(confirmed_write(&snmp, &log, &w, &w[0].base_oid, &inst, "2", Via::Bus).is_err());
+        assert!(confirmed_write(&snmp, &log, &w, &w[0].base_oid, &inst, "2", Via::Http).is_err());
         let text = log.entries_json();
         assert!(text.starts_with(r#"{"entries":[{"timestamp":""#), "{text}");
         assert!(text.contains(&format!(r#""endpoint":"{inst}""#)));
         assert!(text.contains(r#""new_value":"2""#));
-        assert!(text.contains(r#""via":"bus""#));
+        assert!(text.contains(r#""via":"http""#));
         assert!(!text.contains(r#""result":"success""#));
         assert!(!text.to_lowercase().contains("private"), "the RW community is never logged");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
