@@ -256,7 +256,6 @@ mod tests {
         assert_eq!(local_path("/plugins/snmpx/api"), "/plugins/snmpx/api");
     }
 
-    /// The API answers the schema of the configured MIB and refuses a write to
     /// The read community is a password: /api/config (exposed through the
     /// gateway) must never carry it.
     #[test]
@@ -274,6 +273,7 @@ mod tests {
         assert!(!body.contains("\"ro\""), "a ro key is back: {body}");
     }
 
+    /// The API answers the schema of the configured MIB and refuses a write to
     /// an object the MIB does not make writable — before any SNMP is sent.
     #[test]
     fn the_schema_is_served_and_a_read_only_write_is_refused() {
