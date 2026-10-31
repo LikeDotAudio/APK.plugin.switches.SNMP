@@ -24,7 +24,7 @@ code names a vendor; TEG-240WS is only the first fixture.
 
 |  |  |
 |---|---|
-| **Crate** | `apkaudio-mib` 0.2.0 — a plugin on `apk-plugin-runner` (DISCOVERY.Engine member `members/PLUGIN.SNMP`); the MIB engine itself needs no crate |
+| **Crate** | `apkaudio-mib` 0.2.0 — a plugin on `apk-plugin-runner` (DISCOVERY.Engine member `members/PLUGIN.SNMP`); the MIB engine needs no crate but LIB.SNMP's `Oid` |
 | **Library** | `parse::parse(src) -> Mib`, `schema::build(&Mib) -> UiSchema`, `UiSchema::to_json()`, `snmp::Snmp`, `http` |
 | **Binaries** | `mib-schema <file.mib> [--outline\|--model\|--json]` · `apk-snmp` (the container entry: bridge + gateway agents) |
 | **Tests** | 34 lib + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (`cargo test -p apkaudio-mib` in `DISCOVERY.Engine/SRC`, or `cd SRC && cargo test`) |

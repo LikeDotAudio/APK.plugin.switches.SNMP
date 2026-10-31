@@ -5,7 +5,7 @@ the `DISCOVERY.Engine/SRC` workspace (`members/PLUGIN.SNMP`), built into the sha
 `apk-plugins:local`, binary `apk-snmp` (`apk_plugin_runner::main!(token = "snmp", run =
 [run_bridge_agent, run_http_agent])`). Two agents in one process: the **SNMP → MQTT bridge** and the
 live **SNMP gateway** + JSON **API**, both over the MIB → UI **switch engine** (`parse.rs`,
-`schema.rs`, still crate-free). The **only UI** is the `NETWORK.Switch` softapp
+`schema.rs`, crate-free but for LIB.SNMP's `Oid`). The **only UI** is the `NETWORK.Switch` softapp
 (`PODS/POD.THIN/Softapps/HARDWARE_AND_NETWORK/NETWORK.Switch/SWITCH`, MIB tab `js/tabs/mib.js`), which
 reaches the API through Portal-Gateway at **`/plugins/snmp/api/`**.
 
@@ -27,7 +27,7 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 |---|---|
 | `lib.rs` | the model: `Mib`, `Object`, `Access` |
 | `parse.rs` | `.mib` text → `Mib` |
-| `schema.rs` | `Mib` → `UiSchema` (tabs, fields, grids; `schemaVersion` first) and the small `Json` writer; OID handling arc by arc (LIB.SNMP's grammar, test `oids_follow_lib_snmp_s_grammar`) |
+| `schema.rs` | `Mib` → `UiSchema` (tabs, fields, grids; `schemaVersion` first) and the small `Json` writer; OIDs through LIB.SNMP's `apkaudio_snmp::Oid` (git `snmp-v0.2.0`, engine `[patch]` → `members/LIB.SNMP`; test `oids_follow_lib_snmp_s_grammar`) |
 | `snmp.rs` | `Snmp::get` / `walk` / `set` over net-snmp; `set_kind` (widget → SET type, refuses read-only) |
 | `http.rs` | std-only HTTP/1.1 server, query and flat-JSON body parsing |
 | `settings.rs` | `[snmp]` in `config.ini` (or `APK_PLUGIN_CONFIG`) → `Settings`; communities from `SNMP_RO`/`SNMP_RW` only |
@@ -80,4 +80,4 @@ DockTor reads its purpose and its one endpoint (`https://apk.local/plugins/snmp/
 
 Each owns its own protocol tree; neither writes the other's. Both key a switch by MAC/serial, so
 the same box is the same device id family-wise. The shared piece is the OID grammar, LIB.SNMP's
-`Oid`, which both crates follow (and will import once LIB.SNMP is published standalone).
+`Oid`, which both crates import (`snmp-v0.2.0`).

@@ -21,7 +21,7 @@ The vendor-neutral MIB → UI-schema engine and live SNMP gateway for switches: 
 |---|---|---|
 | Coupling & Cohesion | 3 | Built in the shared plugin image as engine member `members/PLUGIN.SNMP` (DISCOVERY.Engine 464b00d); compose `extends: plugin-bridge` + `plugin-volumes.yml` include (house pattern); no test reads a sibling repo; the switch target is a `config.ini` tunable. |
 | Boundary Integrity | 3 | SNMP behind `snmp.rs`; MIB knowledge only in the `.mib`; the bus keyed by serial/base MAC; the RW community never published. |
-| Duplication Control | 2 | MQTT client, `incoming/api`, will, self-test and backoff are the runner's; the HTTP server and JSON writer stay local (the engine is crate-free); the OID grammar is a vector-pinned copy of LIB.SNMP's until LIB.SNMP is published. |
+| Duplication Control | 3 | MQTT client, `incoming/api`, will, self-test and backoff are the runner's; OIDs are LIB.SNMP's `Oid`; the HTTP server and JSON writer stay local by design (the engine is otherwise crate-free). |
 | Testing & Contracts | 3 | 34 lib + 7 real-MIB tests incl. topic-contract, identity, OID-grammar vectors and the schema version; nothing returns early. |
 | Change management | 2 | Crate 0.2.0, SDK by tag, CI `@sdk-v0.5`, `schemaVersion` on the UI schema; no release tags (owner). |
 Score key: 3 meets the standard · 2 minor gaps · 1 significant gaps · 0 absent / violated.
@@ -30,4 +30,3 @@ Score key: 3 meets the standard · 2 minor gaps · 1 significant gaps · 0 absen
 1. **Good — device knowledge is data.** README § "The mapping" and `SRC/Cargo.toml` header: "NOTHING HERE NAMES TRENDNET"; the `.mib` drives every tab/field.
 2. **Good — vendor CLI behind one adapter.** `src/snmp.rs` wraps net-snmp with GETNEXT walk chosen deliberately.
 3. **Good — single write path.** `f0da853`: the bus `…/set` write was removed; `POST /api/set` is the only write, confirmed and logged.
-4. **Open — OID grammar still a local copy.** `schema.rs` follows LIB.SNMP's `Oid` rules arc by arc (vectors in `oids_follow_lib_snmp_s_grammar`); importing `apkaudio_snmp::Oid` needs the owner to push LIB.SNMP (6867182 unpushed), then the git dependency + engine `[patch]` land together (this crate takes nothing by path).

@@ -8,6 +8,7 @@
 //! carries a tiny hand-rolled JSON writer ([`Json`]) so the crate stays
 //! dependency-free (see the note in Cargo.toml).
 
+use apkaudio_snmp::Oid;
 use crate::{Access, Mib, Object, Syntax};
 
 /// What a front-end draws for one object. The name is the contract between
@@ -323,37 +324,29 @@ fn product_root(mib: &Mib) -> (String, String) {
 
 // ── OID grammar ────────────────────────────────────────────────────────────
 //
-// ARC BY ARC, NEVER BY TEXT. These are LIB.SNMP's `Oid` rules (`parse`,
-// `starts_with`, `is_child_of`, `longest_prefix`, `Ord`) in the few lines this
-// crate needs, held to the same vectors by `oids_follow_lib_snmp_s_grammar`.
-// A text prefix test reads `1.3.6.1.40` as a child of `1.3.6.1.4`; arcs do
-// not. They become `apkaudio_snmp::Oid` once LIB.SNMP is published standalone
-// (a git dependency; this crate takes nothing by path).
+// ARC BY ARC, NEVER BY TEXT, through LIB.SNMP's `Oid` (the house grammar):
+// a text prefix test reads `1.3.6.1.40` as a child of `1.3.6.1.4`; arcs do not.
+// The MIB hands this module dotted strings, so these are the thin seams.
 
-/// The arcs of a dotted OID (leading/trailing dot optional), or `None` when
-/// any arc is not a decimal `u32` — LIB.SNMP's `Oid::parse`.
-fn arcs(oid: &str) -> Option<Vec<u32>> {
-    let t = oid.trim().trim_start_matches('.').trim_end_matches('.');
-    if t.is_empty() {
-        return None;
-    }
-    t.split('.').map(|a| if a.is_empty() || !a.bytes().all(|b| b.is_ascii_digit()) { None } else { a.parse().ok() }).collect()
+/// A dotted OID as LIB.SNMP's `Oid`, or `None` when it is not one (or is
+/// empty — no MIB node is the root).
+fn oid(text: &str) -> Option<Oid> {
+    Oid::parse(text).ok().filter(|o| !o.is_empty())
 }
 
-/// `oid` is `prefix` or below it, arc by arc.
-fn starts_with(oid: &str, prefix: &str) -> bool {
-    match (arcs(oid), arcs(prefix)) {
-        (Some(o), Some(p)) => o.len() >= p.len() && o[..p.len()] == p[..],
-        _ => false,
-    }
+/// The arcs of a dotted OID, or `None`.
+fn arcs(text: &str) -> Option<Vec<u32>> {
+    oid(text).map(Oid::into_arcs)
 }
 
-/// Is `oid` exactly one level below `parent`?
-fn is_child_of(oid: &str, parent: &str) -> bool {
-    match (arcs(oid), arcs(parent)) {
-        (Some(o), Some(p)) => o.len() == p.len() + 1 && o[..p.len()] == p[..],
-        _ => false,
-    }
+/// `text` is `prefix` or below it, arc by arc.
+fn starts_with(text: &str, prefix: &str) -> bool {
+    matches!((oid(text), oid(prefix)), (Some(o), Some(p)) if o.starts_with(&p))
+}
+
+/// Is `text` exactly one level below `parent`?
+fn is_child_of(text: &str, parent: &str) -> bool {
+    matches!((oid(text), oid(parent)), (Some(o), Some(p)) if o.is_child_of(&p))
 }
 
 /// Put a field in the section whose OID is the longest prefix of the field's.
@@ -386,10 +379,10 @@ fn best_section(sections: &[Section], oid: &str) -> Option<usize> {
     best.map(|(i, _)| i)
 }
 
-/// SNMP arc order (LIB.SNMP's `Ord`) so `.2.11.3` sorts before `.2.11.22`;
-/// an unreadable OID sorts first rather than silently among the readable.
-fn oid_key(oid: &str) -> Vec<u32> {
-    arcs(oid).unwrap_or_default()
+/// SNMP arc order (LIB.SNMP's `Oid: Ord`) so `.2.11.3` sorts before
+/// `.2.11.22`; an unreadable OID sorts first rather than among the readable.
+fn oid_key(text: &str) -> Oid {
+    oid(text).unwrap_or_default()
 }
 
 /// `companyIgsGroup` → `igs`; `igsSystem` → `igs-system`. A stable id for the
@@ -695,8 +688,7 @@ mod tests {
     }
 
 
-    /// LIB.SNMP's `Oid` vectors, so this crate's grammar and the one it will
-    /// converge on cannot disagree.
+    /// LIB.SNMP's `Oid` vectors through the seams this module uses.
     #[test]
     fn oids_follow_lib_snmp_s_grammar() {
         assert_eq!(arcs("1.3.6.1.2.1.1.1.0"), Some(vec![1, 3, 6, 1, 2, 1, 1, 1, 0]));

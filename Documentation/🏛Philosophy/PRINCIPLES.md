@@ -9,7 +9,7 @@ rules live in the root: [Doctrine](../../../../../../Documentation/%F0%9F%8F%9BP
 | Principle | Kept by |
 |---|---|
 | **The MIB decides the UI; no vendor in code.** A `.mib` is parsed into a schema of tabs, fields and grids by a mechanical mapping; TEG-240WS is only the first fixture. | [`parse.rs`](../../SRC/src/parse.rs), [`schema.rs`](../../SRC/src/schema.rs); tests in [`tests/real_mib.rs`](../../SRC/tests/real_mib.rs). |
-| **OIDs are arcs, not text.** Prefix, child and order are decided arc by arc with LIB.SNMP's grammar (a text prefix took `1.3.6.1.40` for a child of `1.3.6.1.4`). | `arcs` / `starts_with` / `is_child_of` / `oid_key`, `schema.rs`; test `oids_follow_lib_snmp_s_grammar`. |
+| **OIDs are arcs, not text.** Prefix, child and order are LIB.SNMP's `apkaudio_snmp::Oid` (`snmp-v0.2.0`) — a text prefix took `1.3.6.1.40` for a child of `1.3.6.1.4`. | `oid` / `starts_with` / `is_child_of` / `oid_key` seams, `schema.rs`; test `oids_follow_lib_snmp_s_grammar`. |
 | **The schema says its shape.** `UiSchema::to_json` leads with `schemaVersion` (`UI_SCHEMA_VERSION`) because NETWORK.Switch renders it from another repo. | `schema.rs`; test `the_ui_schema_carries_its_version`. |
 | **The plugin is the engine; `NETWORK.Switch` is the only UI.** No page is served; `config.value.snmp.ui_path` is the softapp's own page, so an app opens it without a gateway redirect (PLAN-3416.01). | [`gateway.rs`](../../SRC/src/gateway.rs) header; `ui_path` in [`config.ini`](../../SRC/config.ini), validated by `Settings::from_ini`. |
 | **One gateway path.** Every route answers bare (`/api/…`) and under the router prefix (`/plugins/snmp/api/…`). | `gateway.rs`; test `router_prefix_is_stripped_and_bare_paths_pass`. |
@@ -29,8 +29,6 @@ rules live in the root: [Doctrine](../../../../../../Documentation/%F0%9F%8F%9BP
 * **The switch address is a configured default** (`switch_host` in `config.ini`), not resolved from
   discovery: it is where to ask, never who answers — the bus keys the answer by serial/MAC.
   Picking the switch from the discovered fleet is the README roadmap's multi-switch item.
-* **The OID grammar is a local copy** of LIB.SNMP's until LIB.SNMP is published standalone (this
-  crate takes nothing by path); the vectors keep them equal.
 * **A frame may not write to hardware** is kept: the bridge subscribes to nothing; the one write,
   `POST /api/set`, is confirmed by the softapp's `confirm()` (`mibSet`), which the server cannot itself verify.
 * The walk uses GETNEXT, not GETBULK — slower on a big subtree, said in `snmp.rs`.
