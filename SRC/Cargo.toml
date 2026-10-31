@@ -29,8 +29,8 @@ description = "MIB-driven switch configuration engine: MIB → UI schema, live S
 
 [dependencies]
 # The container entry point in src/bin/apk-snmp.rs.
-apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.5" }
-apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.5" }
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.6" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.6" }
 # 0.24, the runner's: a second rumqttc in the image is a second TLS stack.
 rumqttc = "0.24"
 
