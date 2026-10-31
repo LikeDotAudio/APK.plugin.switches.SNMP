@@ -60,4 +60,4 @@ PLUGIN.SNMP is the `snmp` plugin of the shared plugin image (`Plugin-SNMP`, prof
   - **RP-10 no last will** — done in 03d4ed6 (the runner's session carries the `incoming/state` will).
   - **RP-12 keyed by IP** — done in 03d4ed6 (`identity.rs`, `Device/<deviceId>`).
   - **RP-16 compose does not extend plugin-base.yml** — done in 03d4ed6 (`extends: plugin-bridge`).
-  - **RP-17 not in the engine workspace** — the crate side is done (no `[workspace]`); the engine half (`members/PLUGIN.SNMP`, Dockerfile net-snmp/MIB) is W02's, in DISCOVERY.Engine's working tree and being landed by W02.
+  - **RP-17 not in the engine workspace** — done: the crate side here (no `[workspace]`), the engine half (`members/PLUGIN.SNMP`, Dockerfile net-snmp + MIB) by W02 in DISCOVERY.Engine 464b00d.
