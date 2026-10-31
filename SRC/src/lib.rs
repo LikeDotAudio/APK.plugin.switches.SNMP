@@ -29,14 +29,26 @@
 //! kept with an empty OID rather than dropped, so a partial MIB still yields a
 //! partial UI instead of nothing.
 
-pub mod api;
+//!
+//! AND IT IS THE `snmp` PLUGIN (`src/bin/apk-snmp.rs`): two agents on
+//! apk-plugin-runner — [`run_bridge_agent`] walks the switch and publishes what
+//! it says under the switch's identity, [`run_http_agent`] serves the live
+//! gateway the NETWORK.Switch softapp calls. Both read `[snmp]` in config.ini
+//! ([`settings`]).
+
 pub mod bridge;
+pub mod gateway;
 pub mod http;
-pub mod mqtt;
+pub mod identity;
 pub mod parse;
 pub mod schema;
+pub mod self_test;
+pub mod settings;
 pub mod snmp;
 pub mod write;
+
+pub use bridge::run_bridge_agent;
+pub use gateway::run_http_agent;
 
 use std::collections::BTreeMap;
 

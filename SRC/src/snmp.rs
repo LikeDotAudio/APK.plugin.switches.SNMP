@@ -64,6 +64,20 @@ impl Snmp {
         run(cmd).map(|s| s.trim().trim_matches('"').to_string())
     }
 
+    /// One scalar with every OCTET STRING printed as hex (`-Oqvx`), for the
+    /// identity reads: a base MAC is six raw octets, and printed as text it is
+    /// whatever those bytes happen to spell. `Ok(None)` when the agent says the
+    /// object is not there (`noSuchObject` / `noSuchInstance`, which net-snmp
+    /// prints with exit status 0).
+    pub fn get_hex(&self, oid: &str) -> Result<Option<String>, String> {
+        let mut cmd = Command::new("snmpget");
+        self.common(&mut cmd, &self.ro);
+        cmd.arg("-Oqvx").arg(&self.host).arg(oid);
+        let out = run(cmd)?;
+        let value = out.trim().trim_matches('"').to_string();
+        Ok(if is_absent(&value) { None } else { Some(value) })
+    }
+
     /// Walk a subtree. `-OQn`: numeric OIDs, quiet `oid = value` per line.
     ///
     /// GETNEXT (`snmpwalk`), NOT GETBULK. `snmpbulkwalk` is faster but a real
@@ -120,6 +134,12 @@ pub fn set_kind(widget: &str) -> Option<char> {
     }
 }
 
+/// net-snmp's words for "this agent has no such object", printed as a value.
+pub fn is_absent(value: &str) -> bool {
+    let v = value.trim();
+    v.is_empty() || v.starts_with("No Such") || v.starts_with("No more variables")
+}
+
 fn run(mut cmd: Command) -> Result<String, String> {
     let out = cmd
         .output()
@@ -148,5 +168,13 @@ mod tests {
         assert_eq!(set_kind("badge"), None);
         assert_eq!(set_kind("counter"), None);
         assert_eq!(set_kind("number-ro"), None);
+    }
+
+    #[test]
+    fn an_absent_object_is_not_a_value() {
+        assert!(is_absent("No Such Object available on this agent at this OID"));
+        assert!(is_absent("No Such Instance currently exists at this OID"));
+        assert!(is_absent(""));
+        assert!(!is_absent("00 1B 21 3A 4F 5E"));
     }
 }

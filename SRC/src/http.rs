@@ -63,17 +63,46 @@ pub fn serve<F>(addr: &str, handler: F) -> std::io::Result<()>
 where
     F: Fn(&Request) -> Response + Send + Sync + 'static,
 {
-    let listener = TcpListener::bind(addr)?;
-    let handler = std::sync::Arc::new(handler);
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
-        let handler = handler.clone();
-        std::thread::spawn(move || {
-            let _ = handle(stream, &*handler);
-        });
-    }
-    Ok(())
+    serve_with_idle(addr, handler, || {})
 }
+
+/// [`serve`], calling `idle` on every turn of the accept loop — at least every
+/// [`IDLE_EVERY`] while no request arrives. The plugin passes
+/// `apk_plugin_runner::tick`, so the runner's per-agent stall clock sees a
+/// listener that is still listening, not only one that is being asked.
+pub fn serve_with_idle<F, I>(addr: &str, handler: F, idle: I) -> std::io::Result<()>
+where
+    F: Fn(&Request) -> Response + Send + Sync + 'static,
+    I: Fn(),
+{
+    let listener = TcpListener::bind(addr)?;
+    listener.set_nonblocking(true)?;
+    let handler = std::sync::Arc::new(handler);
+    loop {
+        idle();
+        match listener.accept() {
+            Ok((stream, _)) => {
+                // The accepted socket must block: handle() reads to the end
+                // of the headers and body.
+                if stream.set_nonblocking(false).is_err() {
+                    continue;
+                }
+                let handler = handler.clone();
+                std::thread::spawn(move || {
+                    let _ = handle(stream, &*handler);
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(IDLE_EVERY),
+            Err(e) => {
+                eprintln!("http: accept failed: {e}");
+                std::thread::sleep(IDLE_EVERY);
+            }
+        }
+    }
+}
+
+/// How long the accept loop waits between polls of a quiet listener.
+pub const IDLE_EVERY: std::time::Duration = std::time::Duration::from_millis(50);
 
 fn handle<F>(stream: TcpStream, handler: &F) -> std::io::Result<()>
 where
@@ -263,6 +292,33 @@ mod tests {
         assert_eq!(p, "/api/get");
         assert_eq!(q.get("oid").unwrap(), "1.3.6.1.2.1.1.5.0");
         assert_eq!(url_decode("a%20b+c"), "a b c");
+    }
+
+    /// A listener on an ephemeral port answers a request and keeps calling
+    /// `idle` while it waits — the tick the runner's stall clock needs.
+    #[test]
+    fn the_server_answers_and_ticks_while_idle() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static TICKS: AtomicUsize = AtomicUsize::new(0);
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let addr = format!("127.0.0.1:{port}");
+        let a = addr.clone();
+        std::thread::spawn(move || {
+            serve_with_idle(&a, |_| Response::json(200, "{}"), || {
+                TICKS.fetch_add(1, Ordering::Relaxed);
+            })
+        });
+        let mut reply = String::new();
+        for _ in 0..100 {
+            if let Ok(mut s) = TcpStream::connect(&addr) {
+                s.write_all(b"GET /api/health HTTP/1.1\r\n\r\n").unwrap();
+                s.read_to_string(&mut reply).unwrap();
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        assert!(TICKS.load(Ordering::Relaxed) > 0);
     }
 
     #[test]

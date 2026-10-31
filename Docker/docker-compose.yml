@@ -1,24 +1,31 @@
 # Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 # MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 
-# The switch-gui stack — one container, the switch engine's API, NO published port (PLAN-3403.01).
-#     COMPOSE_PROFILES=switches docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.SNMP/Docker/docker-compose.yml' up -d --build
+# PLUGIN.SNMP — one container, one binary (apk-snmp) from the shared plugin
+# image, like every other plugin (LOOSE-sdk-plugin-snmp). It used to build its
+# own image (switch-gui:local) with a hand-rolled MQTT client; the shared image
+# now carries net-snmp and the MIB (DISCOVERY.Engine/Docker/Dockerfile).
+#     COMPOSE_PROFILES=switches docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.SNMP/Docker/docker-compose.yml' up -d
 # Normally started with the other plugins, by node role (see discovery):
 #     COMPOSE_PROFILES=discovery,l2,switches docker compose -f 'PODS/POD.THICK/DISCOVERY.Engine/Docker/docker-compose.yml' up -d
 #
-# container_name is Plugin-SNMP ON PURPOSE: DockTor lists `Plugin-*` in its
-# plugin grid. (It was `Switch-GUI`, outside the plugin aggregator, so nothing
-# ever mounted it with the rest.) Bridge networking (not host): SNMP to the
-# switch on 44.44.0.0/16 rides the host's outbound route and NAT, which is
-# enough for request/response UDP.
-# THE ENGINE IS BEHIND THE GATEWAY, NOT ON A HOST PORT (PLAN-3403.01). The owner
-# rejected a port per plugin; Portal-Gateway reaches this container by service
-# name (`snmp:8140`, APK_SNMP_UPSTREAM) on the shared apk-audio_default network
-# and serves it at https://apk.local/plugins/snmp/api/ (prefix kept) — behind
-# the bench credential for writes; /plugins/snmp/ui/ redirects to the
-# NETWORK.Switch softapp, since this engine has no page (PLAN-3416.01). There is no `ports:` line, so nothing outside the
-# compose network reaches 8140; BIND stays 0.0.0.0 because inside a bridge
-# container that is the only address the gateway can dial.
+# The image, the capability floor (cap_drop: ALL, read-only), the broker
+# variables (MQTT_HOST=broker on the compose network, APK_MQTT_USERNAME /
+# PASSWORD, APK_IMAGE_REV) and the healthcheck are the base service in
+# DISCOVERY.Engine/Docker/plugin-base.yml; this file says only what is THIS
+# plugin's. Everything else it is configured with is SRC/config.ini, which the
+# runner publishes retained (APK_PLUGIN_CONFIG swaps it for a bench's file).
+#
+# plugin-bridge, NOT plugin-host: SNMP to the switch is unicast request /
+# response, which rides the host's outbound route and NAT; and the gateway must
+# be on the compose network, where Portal-Gateway reaches it by service name.
+# THE ENGINE IS BEHIND THE GATEWAY, NOT ON A HOST PORT (PLAN-3403.01): Portal-
+# Gateway dials `snmp:8140` (APK_SNMP_UPSTREAM, `http_bind` in config.ini) and
+# serves it at https://apk.local/plugins/snmp/api/ (prefix kept) — behind the
+# bench credential for writes; /plugins/snmp/ui/ redirects to the NETWORK.Switch
+# softapp, since this engine has no page (PLAN-3416.01). There is no `ports:`
+# line, so nothing outside the compose network reaches 8140.
+
 # ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
 name: apk-audio
 
@@ -28,54 +35,49 @@ x-apk-plugin: true
 
 services:
   snmp:
-    build:
-      context: ..
-      dockerfile: Docker/Dockerfile
-    image: switch-gui:local
+    extends:
+      file: "../../../DISCOVERY.Engine/Docker/plugin-base.yml"
+      service: plugin-bridge
     container_name: Plugin-SNMP
-    # With NETGEAR and TRENDNET: the switch plugins. Unlike those two it has a
-    # working default switch (SWITCH_HOST below), so it starts with the role.
-    profiles: [switches]
-    environment:
-      # The switch this console fronts. Override to point at another one.
-      SWITCH_HOST: "44.44.44.155"
-      SNMP_RO: "public"
-      SNMP_RW: "private"
-      MIB_FILE: "/app/mib/TEG-240WS-MIB-v1.00.mib"
-      BIND: "0.0.0.0:8140"
-      # The bus half: broadcast every discovered parameter under
-      # APK.audio/System/Protocols/snmp/{host}/ (read-only: no write topic). The
-      # broker is the bench Mosquitto on the host; a bridge container reaches it
-      # through host-gateway (below). Unset MQTT_HOST to run the GUI alone.
-      # The broker by name on the compose network, not the host port (PLAN-3378.01).
-      MQTT_HOST: "broker"
-      MQTT_PORT: "1883"
-      MQTT_PREFIX: "APK.audio/System/Protocols/snmp"
-      POLL_SECS: "15"
-      # THE PUSH LOG — every write to the switch (POST /api/set), one JSON line
-      # each (src/write.rs; doctrine "A frame may not write to hardware").
-      # On the state volume so a recreate does not erase who changed what.
-      PUSHLOG_FILE: "/var/lib/apkaudio/snmp/pushlog.jsonl"
-      # THE BUILD STAMP `incoming/api` publishes as build.image_rev, passed the
-      # way the shared plugin base passes it (DISCOVERY.Engine/Docker/plugin-base.yml):
-      # from the environment, never an ARG (that would bust every layer after it).
-      APK_IMAGE_REV: ${APK_IMAGE_REV:-unstamped}
-    volumes:
-      # THE ONE WRITABLE PLACE, as AES67 keeps its own: the push log. No log,
-      # no write — the engine refuses a SET it cannot record.
-      - type: volume
-        source: snmp-state
-        target: /var/lib/apkaudio/snmp
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    restart: unless-stopped
+    # WHAT THIS IS, said by the container itself (PLAN-3409.01): DockTor reads
+    # these with docker inspect, so its purpose and endpoint panes keep no list.
     labels:
       audio.apk.purpose: "MIB-driven switch configuration engine and SNMP <-> MQTT bridge"
-      audio.apk.purpose.what: "switch-gui from apkaudio-mib: parses a switch's SNMP MIB into a UI schema, serves its API on 8140 inside the compose network (Portal-Gateway fronts it at /plugins/snmp/api/), and publishes every discovered parameter under APK.audio/System/Protocols/snmp."
+      audio.apk.purpose.what: "apk-snmp from apkaudio-mib: parses a switch's SNMP MIB into a UI schema, serves its API on 8140 inside the compose network (Portal-Gateway fronts it at /plugins/snmp/api/), and publishes every parameter retained under APK.audio/System/Protocols/snmp/Device/<serial or base MAC>/."
       audio.apk.purpose.why: "Any switch with a MIB gets a configuration page and a bus presence without vendor code. Without it switch settings are reachable only through the vendor's own tools."
       audio.apk.endpoint.1: "open https://apk.local/plugins/snmp/api/ Switch engine API (MIB-driven), through Portal-Gateway"
       apk.audio.role: "switch-console"
+    command: ["apk-snmp"]
+    # With NETGEAR and TRENDNET: the switch plugins. Unlike those two it has a
+    # working default switch (`switch_host` in config.ini), so it starts with
+    # the role.
+    profiles: [switches]
+    environment:
+      # THE COMMUNITIES, AND ONLY THEM, FROM THE ENVIRONMENT: config.ini is
+      # published retained, and a community is a password
+      # (src/settings.rs::communities_from_env).
+      SNMP_RO: ${APK_SNMP_RO:-public}
+      SNMP_RW: ${APK_SNMP_RW:-private}
+    volumes:
+      # THE ONE WRITABLE PLACE, as AES67 keeps its own: the push log. No log,
+      # no write — the engine refuses a SET it cannot record. The image creates
+      # the directory owned by 1000, so a fresh volume is seeded writable.
+      - type: volume
+        source: snmp-state
+        target: /var/lib/apkaudio/snmp
 
+# Declared exactly as plugin-base.yml declares them: include: refuses one
+# resource declared two ways (plugin-includes.sh `drift`).
 volumes:
-  # The push log's home (see PUSHLOG_FILE). Named, so it outlives the container.
+  apk-audio-logs:
+    name: apk-audio-logs
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: "${APKAUDIO_REPO:-${PWD}}/Documentation/LOGS"
+  mac-lookup-cache:
+    name: apk-audio-mac-lookup-cache
+  # The push log's home (`pushlog` in config.ini). Named, so it outlives the
+  # container; declared as the old stack declared it, so the log carries over.
   snmp-state:

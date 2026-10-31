@@ -1,29 +1,43 @@
 # Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 # MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 
-# apkaudio-mib — a device-agnostic MIB → UI engine.
+# apkaudio-mib — a device-agnostic MIB → UI engine, and the `snmp` plugin.
 #
-# ZERO DEPENDENCIES ON PURPOSE, AND DETACHED FROM THE WORKSPACE ON PURPOSE. This
-# is the first, reusable brick of the MIB-driven switch UI (goal set 2026-09-25):
-# it must build and test offline without touching the 35-member discovery
-# workspace's shared Cargo.lock, whose note in `discovery/SRC/Cargo.toml` warns
-# that a lockfile skew under apkaudio-contracts splits the orchestrator roster.
-# So it stands alone (`[workspace]` below detaches it) and rolls its own tiny
-# JSON writer rather than pulling serde. Making it member #36 — with the
-# apkaudio-contracts dependency and the PLAN-459.01 self test the census
-# requires — is the deliberate integration step, taken once the engine is proven.
+# A PLUGIN ON THE RUNNER, LIKE EVERY OTHER (LOOSE-sdk-plugin-snmp). It used to
+# stand alone — detached from the engine's build, no dependency, a hand-rolled
+# MQTT 3.1.1 client and a hand-written `incoming/api` — on the argument that it
+# must build offline. The engine build is already offline (`--locked`, every
+# crate below in its lockfile), so that argument bought nothing but a second
+# copy of everything the runner does: no last will, no credentials, no stall
+# detection, and an api document that drifted from the contracts version.
+#
+# BUILDS FROM ITS OWN REPOSITORY (PLAN-3397.01): no root key, no inherited
+# field, no relative path dependency. The runner and the contracts come from
+# APK.plugin.SDK by tag. In the monorepo DISCOVERY.Engine/SRC/Cargo.toml lists
+# this crate as `members/PLUGIN.SNMP` and its [patch] points the git names back
+# at the local source.
 #
 # NOTHING HERE NAMES TRENDNET. The crate parses a MIB and emits a UI schema; the
 # device knowledge is entirely in the .mib fed to it. TEG-240WS is the first
-# fixture, not a special case.
+# fixture, not a special case. The parser, the schema and the JSON writer
+# (`schema::Json`) still need no crate at all.
 [package]
 name = "apkaudio-mib"
-version = "0.1.0"
-edition = "2021"
+version = "0.2.0"
+edition = "2024"
+description = "MIB-driven switch configuration engine: MIB → UI schema, live SNMP gateway, SNMP → MQTT bridge"
+
+[dependencies]
+# The container entry point in src/bin/apk-snmp.rs.
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.5" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.5" }
+# 0.24, the runner's: a second rumqttc in the image is a second TLS stack.
+rumqttc = "0.24"
+
+[[bin]]
+name = "apk-snmp"
+path = "src/bin/apk-snmp.rs"
 
 [[bin]]
 name = "mib-schema"
 path = "src/bin/mib-schema.rs"
-
-# Detach from any parent workspace: this crate keeps its own lockfile.
-[workspace]
