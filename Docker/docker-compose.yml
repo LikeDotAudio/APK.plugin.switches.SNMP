@@ -45,6 +45,10 @@ services:
     # WHAT THIS IS, said by the container itself (PLAN-3409.01): DockTor reads
     # these with docker inspect, so its purpose and endpoint panes keep no list.
     labels:
+      # HOW THE DISCOVERY ENGINE RAISES IT (ROAD-3437 step 3A): its launch table
+      # is these two labels, equal to config.ini [snmp] raise/serves (check.sh raise-labels).
+      audio.apk.raise: "compose"
+      audio.apk.serves: "snmp"
       audio.apk.purpose: "MIB-driven switch configuration engine and SNMP <-> MQTT bridge"
       audio.apk.purpose.what: "apk-snmp from apkaudio-mib: parses a switch's SNMP MIB into a UI schema, serves its API on 8140 inside the compose network (Portal-Gateway fronts it at /plugins/snmp/api/), and publishes every parameter retained under APK.audio/System/Protocols/snmp/Device/<serial or base MAC>/."
       audio.apk.purpose.why: "Any switch with a MIB gets a configuration page and a bus presence without vendor code. Without it switch settings are reachable only through the vendor's own tools."
