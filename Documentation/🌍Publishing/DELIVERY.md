@@ -18,7 +18,7 @@ every name the folder has had: `PODS/POD:THICK/LIBRARY/lib:MIB` (2026-09-25),
 `cd PODS/POD.THICK/DISCOVERY.Engine/SRC && cargo test -p apkaudio-mib` — 38 lib + 7 real-MIB tests;
 `cd SRC && cargo test` runs the same standalone through the local `[patch]` that
 `.apk.scripts/plugin_standalone.py --apply` generates (measured 2026-10-31: 38 + 7 pass). CI:
-`.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.7`, the tag that carries the runner `session`
+`.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.9`, the tag that carries the runner `session`
 and `plugin-volumes.yml` a standalone CI run needs.
 
 ## Shipped
@@ -67,3 +67,4 @@ PLUGIN.SNMP is the `snmp` plugin of the shared plugin image (`Plugin-SNMP`, prof
 ## Delivered after the audit
 
 - **`/api/config` no longer returns the read community** — the community is a password (`config.ini`, `settings.rs`: never on the bus or in a published file), yet `GET /api/config` answered it as `ro`, and Portal-Gateway exposes that route at `/plugins/snmp/api/config`. `SRC/src/gateway.rs` drops the field (nothing read it); test `the_config_answer_never_carries_the_community` (`fae07ec`). Measured 2026-10-31: `cd SRC && cargo test` 38 + 7 pass.
+- **SDK `sdk-v0.9`** (PLAN-3432.01) — `SRC/Cargo.toml` takes the SDK at `tag = "sdk-v0.9"`; `.github/workflows/ci.yml` calls `plugin-ci.yml@sdk-v0.9`; LIB.SNMP at `snmp-v0.3.0` (each released on `sdk-v0.9`). Verified 2026-10-31: the tree alone (`git archive`, no `.cargo` patch) against GitHub, `cargo test --workspace --locked` in `SRC` — 45 pass; one `apkaudio-contracts` in the lock.
