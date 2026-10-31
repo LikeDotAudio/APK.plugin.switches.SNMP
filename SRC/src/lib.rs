@@ -40,6 +40,7 @@ pub mod bridge;
 pub mod gateway;
 pub mod http;
 pub mod identity;
+pub mod locate;
 pub mod parse;
 pub mod schema;
 pub mod self_test;

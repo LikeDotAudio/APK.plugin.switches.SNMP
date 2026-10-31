@@ -27,8 +27,8 @@ code names a vendor; TEG-240WS is only the first fixture.
 | **Crate** | `apkaudio-mib` 0.2.0 — a plugin on `apk-plugin-runner` (DISCOVERY.Engine member `members/PLUGIN.SNMP`); the MIB engine needs no crate but LIB.SNMP's `Oid` |
 | **Library** | `parse::parse(src) -> Mib`, `schema::build(&Mib) -> UiSchema`, `UiSchema::to_json()`, `snmp::Snmp`, `http` |
 | **Binaries** | `mib-schema <file.mib> [--outline\|--model\|--json]` · `apk-snmp` (the container entry: bridge + gateway agents) |
-| **Tests** | 34 lib + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (`cargo test -p apkaudio-mib` in `DISCOVERY.Engine/SRC`, or `cd SRC && cargo test`) |
-| **Proven live** | GET / WALK / SET against TEG-240WS (MAC 00:14:D1:1E:A0:5F), a DHCP lease: 44.44.44.155 at first, 44.44.44.161 since 2026-10-31 (`switch_host` in config.ini) |
+| **Tests** | 37 lib + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (`cargo test -p apkaudio-mib` in `DISCOVERY.Engine/SRC`, or `cd SRC && cargo test`) |
+| **Proven live** | GET / WALK / SET against TEG-240WS (MAC 00:14:D1:1E:A0:5F, `switch_mac` in config.ini), a DHCP lease: 44.44.44.155 at first, 44.44.44.161 since 2026-10-31 — found by its MAC in the `ping` sweep's records, `switch_host` only a hint |
 
 ## The mapping (mechanical, so it generalises)
 
@@ -67,7 +67,9 @@ Every route answers both bare (`/api/schema`) and under the router prefix
 (`/plugins/snmp/api/schema`), so the Traffic-Router may proxy with or without
 stripping `/plugins/snmp`.
 
-Config is `[snmp]` in `SRC/config.ini` (`switch_host`, `mib_file`, `poll_s`,
+Config is `[snmp]` in `SRC/config.ini` (`switch_mac` — the switch's identity,
+`switch_seen_on` — the discovery records its address is read from, `switch_host`
+— only a fallback hint, `mib_file`, `poll_s`,
 `snmp_timeout_s`, `snmp_retries`, `http_bind`, `pushlog`, `ui_path`,
 `api_path`; replace the file with `APK_PLUGIN_CONFIG`). The communities are NOT
 in it: `SNMP_RO` / `SNMP_RW` from the environment (factory defaults

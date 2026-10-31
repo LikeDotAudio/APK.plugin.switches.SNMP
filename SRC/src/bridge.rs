@@ -26,7 +26,11 @@
 //!
 //! NO WRITE PATH ON THE BUS. "A frame may not write to hardware": a topic an
 //! agent subscribes to is exactly the write path that doctrine forbids, so the
-//! bridge subscribes to nothing. The only write is `POST /api/set`
+//! bridge subscribes to no command. Its one subscription is discovery's
+//! retained device records (`switch_seen_on`), read only to learn WHERE the
+//! switch named by `switch_mac` answers ([`crate::locate`]); a walk is believed
+//! only when the box at that address names that MAC itself, so a re-leased
+//! address is skipped, not adopted. The only write is `POST /api/set`
 //! ([`crate::gateway`]), which the softapp sends after a person confirmed the
 //! diff, and which [`crate::write::confirmed_write`] logs. The owner ruled the
 //! old `…/set` topic out on 2026-10-30 (LOOSE-snmp-bus-set).
@@ -101,24 +105,34 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
         }
     };
     let writable = crate::write::collect_writables(&schema).len();
-    let snmp = settings.snmp();
+    let mut snmp = settings.snmp();
+    let wanted = settings.switch_mac.clone();
 
     // A (re)connect may follow a broker that lost its retained store: the
-    // loop below restates everything it holds when this flag is raised.
+    // loop below restates everything it holds when this flag is raised, and
+    // (clean session) subscribes again to discovery's device records.
     let connected = Arc::new(AtomicBool::new(false));
     // The runner's one session constructor: credentials, keep-alive, a client
-    // id unique per node and process, and the paced broker backoff.
+    // id unique per node and process, and the paced broker backoff. The one
+    // subscription is discovery's retained device records (`switch_seen_on`),
+    // read only to learn where the switch answers — never a write path.
     let client = {
         let connected = connected.clone();
+        let wanted = wanted.clone();
         Session::new(MODULE, "bridge").to(mqtt_host, mqtt_port).capacity(256).spawn_drained_with(move |event| {
-            if let rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) = event {
-                connected.store(true, Ordering::Relaxed);
+            match event {
+                rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) => connected.store(true, Ordering::Relaxed),
+                rumqttc::Event::Incoming(rumqttc::Packet::Publish(p)) => {
+                    crate::locate::heard(&p.payload, &wanted);
+                }
+                _ => {}
             }
         })
     };
     println!(
-        "🔌 [{MODULE}] bridge: {} via {} — walking {} every {}s",
-        snmp.host,
+        "🔌 [{MODULE}] bridge: switch {wanted} (hint {}, found on {}) via {} — walking {} every {}s",
+        settings.switch_host,
+        settings.switch_seen_on,
         settings.mib_file,
         schema.root_oid,
         settings.poll.as_secs()
@@ -129,7 +143,8 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
     };
 
     let mut cache: HashMap<String, String> = HashMap::new();
-    let mut identity: Option<(SwitchIdentity, String)> = None;
+    // Who answered, its device id, and the address it answered at.
+    let mut identity: Option<(SwitchIdentity, String, String)> = None;
     let mut described = false;
     let mut said: Option<(String, String)> = None;
     loop {
@@ -138,54 +153,91 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
             cache.clear();
             described = false;
             said = None;
+            if client.try_subscribe(settings.switch_seen_on.as_str(), rumqttc::QoS::AtMostOnce).is_err() {
+                // Not sent: raise the flag again so the next poll retries.
+                connected.store(true, Ordering::Relaxed);
+            }
         }
 
-        let (word, detail) = match snmp.walk(&schema.root_oid) {
-            Ok(vbs) => {
-                if identity.is_none() {
-                    let read = SwitchIdentity::read(&snmp);
-                    identity = read.sighting(&snmp.host).map(|s| (read, s.device_id()));
-                    cache.clear();
-                    described = false;
-                }
-                match &identity {
-                    Some((who, device_id)) => {
-                        if let (Some(sighting), Ok(root)) = (who.sighting(&snmp.host), device_root(device_id)) {
-                            apk_plugin_runner::presence::seen(&sighting, Some(&root));
+        // Every address worth a walk, best first ([`crate::locate`]): one is
+        // believed only when the box there names `switch_mac` itself.
+        let mut answered = None;
+        let mut misses: Vec<String> = Vec::new();
+        for host in crate::locate::candidates(&settings.switch_host, settings.trust) {
+            apk_plugin_runner::tick();
+            snmp.host = host.clone();
+            match snmp.walk(&schema.root_oid) {
+                Ok(vbs) => {
+                    if identity.as_ref().map(|(_, _, at)| at != &host).unwrap_or(true) {
+                        let read = SwitchIdentity::read(&snmp);
+                        if read.mac.as_deref() != Some(wanted.as_str()) {
+                            // Not ours (a re-leased address): nothing keyed by it.
+                            misses.push(format!(
+                                "{host} answered as {}",
+                                read.mac.as_deref().unwrap_or("a box naming no MAC")
+                            ));
+                            identity = None;
+                            continue;
                         }
-                        if !described {
-                            if let Ok(topic) = describe_topic(device_id) {
-                                described = publish(&topic, describe(&schema, device_id, &snmp.host, writable).into_bytes(), true);
-                            }
-                        }
-                        let count = vbs.len();
-                        for vb in vbs {
-                            if cache.get(&vb.oid) == Some(&vb.value) {
-                                continue;
-                            }
-                            let Ok(topic) = parameter_topic(device_id, &vb.oid) else { continue };
-                            // Not cached unless it went out, so a full queue
-                            // (broker away) is retried on the next walk.
-                            if publish(&topic, vb.value.clone().into_bytes(), true) {
-                                cache.insert(vb.oid, vb.value);
-                            }
-                        }
-                        ("listening", format!("switch {device_id} answered at {}: {count} parameters", snmp.host))
+                        identity = read.sighting(&host).map(|s| {
+                            let id = s.device_id();
+                            (read, id, host.clone())
+                        });
+                        cache.clear();
+                        described = false;
                     }
-                    None => (
-                        "partial",
-                        format!(
-                            "switch at {} answered but named neither a serial nor a base MAC; nothing is keyed by its address",
-                            snmp.host
-                        ),
-                    ),
+                    answered = Some(vbs);
+                    break;
+                }
+                Err(e) => {
+                    // Silent is dead: re-identify on the next answer, since the
+                    // box answering at this address then need not be this one.
+                    if identity.as_ref().map(|(_, _, at)| at == &host).unwrap_or(false) {
+                        identity = None;
+                    }
+                    misses.push(format!("{host} did not answer a walk: {}", e.lines().next().unwrap_or("")));
                 }
             }
-            Err(e) => {
-                // Silent is dead: re-identify on the next answer, since the box
-                // answering at this address then need not be this one.
-                identity = None;
-                ("partial", format!("switch at {} did not answer a walk: {}", snmp.host, e.lines().next().unwrap_or("")))
+        }
+
+        let (word, detail) = match (answered, &identity) {
+            (Some(vbs), Some((who, device_id, at))) => {
+                crate::locate::confirm(at);
+                if let (Some(sighting), Ok(root)) = (who.sighting(at), device_root(device_id)) {
+                    apk_plugin_runner::presence::seen(&sighting, Some(&root));
+                }
+                if !described {
+                    if let Ok(topic) = describe_topic(device_id) {
+                        described = publish(&topic, describe(&schema, device_id, at, writable).into_bytes(), true);
+                    }
+                }
+                let count = vbs.len();
+                for vb in vbs {
+                    if cache.get(&vb.oid) == Some(&vb.value) {
+                        continue;
+                    }
+                    let Ok(topic) = parameter_topic(device_id, &vb.oid) else { continue };
+                    // Not cached unless it went out, so a full queue
+                    // (broker away) is retried on the next walk.
+                    if publish(&topic, vb.value.clone().into_bytes(), true) {
+                        cache.insert(vb.oid, vb.value);
+                    }
+                }
+                ("listening", format!("switch {device_id} answered at {at}: {count} parameters"))
+            }
+            (Some(_), None) => {
+                crate::locate::forget();
+                (
+                    "partial",
+                    format!(
+                        "switch at {} answered but named neither a serial nor a base MAC; nothing is keyed by its address",
+                        snmp.host
+                    ),
+                )
+            }
+            (None, _) => {
+                crate::locate::forget();
+                ("partial", format!("switch {wanted} not found: {}", misses.join("; ")))
             }
         };
 

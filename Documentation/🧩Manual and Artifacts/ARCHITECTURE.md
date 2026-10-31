@@ -32,6 +32,7 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 | `http.rs` | std-only HTTP/1.1 server, query and flat-JSON body parsing |
 | `settings.rs` | `[snmp]` in `config.ini` (or `APK_PLUGIN_CONFIG`) → `Settings`; communities from `SNMP_RO`/`SNMP_RW` only |
 | `identity.rs` | who the switch IS: serial or base MAC from the standard MIBs → contract device id |
+| `locate.rs` | WHERE it answers: `switch_mac`'s live address from discovery's device records (`switch_seen_on`), then the `switch_host` hint; believed only once the box there names that MAC |
 | `bridge.rs` | `run_bridge_agent`: the runner's `Session`, walk → publish-on-change under `Device/<deviceId>/<oid>`, presence, agent state; no write topic |
 | `gateway.rs` | `run_http_agent`: the JSON API routes |
 | `write.rs` | THE write path: `collect_writables` / `find_writable` (the schema decides), `confirmed_write` (read → SET → read back → log, refused when the log cannot be opened), `PushLog` |
@@ -45,7 +46,7 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 |---|---|
 | `GET /` | JSON note naming the routes and the softapp (no page) |
 | `GET /api/schema` | the MIB-derived UI schema, built once at start |
-| `GET /api/config` | default switch, RO community, MIB file name |
+| `GET /api/config` | default switch (where the bridge last verified `switch_mac`, else the hint), RO community, MIB file name |
 | `GET /api/health` | `{"ok":true}` |
 | `GET /api/get?oid=&host=` | one scalar (SNMP GET, RO community) |
 | `GET /api/walk?oid=&host=` | a subtree (GETNEXT) |

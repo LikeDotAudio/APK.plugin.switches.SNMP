@@ -26,9 +26,12 @@ rules live in the root: [Doctrine](../../../../../../Documentation/%F0%9F%8F%9BP
 
 * **No external binary** is not kept yet: `snmp.rs` shells out to net-snmp's `snmpget` /
   `snmpwalk` / `snmpset`, so the plugin image installs `snmp`.
-* **The switch address is a configured default** (`switch_host` in `config.ini`), not resolved from
-  discovery: it is where to ask, never who answers — the bus keys the answer by serial/MAC.
-  Picking the switch from the discovered fleet is the README roadmap's multi-switch item.
-* **A frame may not write to hardware** is kept: the bridge subscribes to nothing; the one write,
+* **Identity is serial/MAC, never IP** is kept for the address too (LOOSE-snmp-switch-by-mac): the
+  switch is named by its base MAC (`switch_mac` in `config.ini`); `locate.rs` reads where it answers
+  from discovery's device records (`switch_seen_on`, dropped after `presence_inactive_after_s`
+  unrepeated), with `switch_host` only a fallback hint. No address is believed until the box there
+  names that MAC itself. Picking among several switches is still the README's multi-switch item.
+* **A frame may not write to hardware** is kept: the bridge subscribes to no command (only to
+  discovery's device records, to find the address); the one write,
   `POST /api/set`, is confirmed by the softapp's `confirm()` (`mibSet`), which the server cannot itself verify.
 * The walk uses GETNEXT, not GETBULK — slower on a big subtree, said in `snmp.rs`.

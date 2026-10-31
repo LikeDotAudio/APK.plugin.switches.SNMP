@@ -26,7 +26,15 @@ pub const ROUTER_PREFIX: &str = "/plugins/snmp";
 /// Every tunable, from `[snmp]`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
+    /// Only a hint: where the switch answered last ([`crate::locate`]).
     pub switch_host: String,
+    /// What the switch IS: its base MAC, canonical (`00:14:d1:1e:a0:5f`).
+    pub switch_mac: String,
+    /// The retained device records the switch's current address is read from.
+    pub switch_seen_on: String,
+    /// How long discovery's word on the address is believed unrepeated: the
+    /// runner's `presence_inactive_after_s`, the house five minutes.
+    pub trust: Duration,
     pub mib_file: String,
     pub poll: Duration,
     pub snmp_timeout_s: u32,
@@ -110,8 +118,21 @@ impl Settings {
                 Err(format!("{key} = {v} is not under the gateway prefix {ROUTER_PREFIX}/"))
             }
         };
+        let trust = Duration::from_secs(whole("presence_inactive_after_s")?);
         Ok(Settings {
+            trust,
             switch_host: get("switch_host")?,
+            switch_mac: {
+                let v = get("switch_mac")?;
+                crate::identity::parse_mac(&v).ok_or_else(|| format!("switch_mac = {v} is not a MAC"))?
+            },
+            switch_seen_on: {
+                let v = get("switch_seen_on")?;
+                if !v.starts_with("APK.audio/") || v.contains('#') {
+                    return Err(format!("switch_seen_on = {v} is not a single-level filter under APK.audio/"));
+                }
+                v
+            },
             mib_file: get("mib_file")?,
             poll: Duration::from_secs(poll_s),
             snmp_timeout_s: snmp_timeout_s as u32,
@@ -161,6 +182,9 @@ mod tests {
         assert_eq!(s.ui_path, "/APK:Softapps/HARDWARE_AND_NETWORK/NETWORK.Switch/SWITCH/index.html");
         assert_eq!(s.api_path, "/plugins/snmp/api/");
         assert!(s.mib_file.ends_with(".mib"));
+        // LOOSE-snmp-switch-by-mac: the switch is its MAC; the address a hint.
+        assert_eq!(s.switch_mac, "00:14:d1:1e:a0:5f");
+        assert_eq!(s.switch_seen_on, "APK.audio/System/Protocols/+/Device/+");
     }
 
     #[test]
@@ -172,7 +196,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        for key in ["switch_host", "mib_file", "poll_s", "http_bind", "pushlog", "ui_path", "api_path"] {
+        for key in ["switch_host", "switch_mac", "switch_seen_on", "mib_file", "poll_s", "http_bind", "pushlog", "ui_path", "api_path"] {
             let err = Settings::from_ini(&without(key)).unwrap_err();
             assert!(err.contains(key), "{key}: {err}");
         }
@@ -180,6 +204,8 @@ mod tests {
         assert!(Settings::from_ini(&zero).is_err());
         let relative = CONFIG_INI.replace("ui_path = /APK:Softapps", "ui_path = APK:Softapps");
         assert!(Settings::from_ini(&relative).unwrap_err().contains("ui_path"));
+        let not_a_mac = CONFIG_INI.replace("switch_mac = 00:14:D1:1E:A0:5F", "switch_mac = 44.44.44.161");
+        assert!(Settings::from_ini(&not_a_mac).unwrap_err().contains("switch_mac"));
         let outside = CONFIG_INI.replace("api_path = /plugins/snmp/api/", "api_path = /api/");
         assert!(Settings::from_ini(&outside).unwrap_err().contains("api_path"));
     }

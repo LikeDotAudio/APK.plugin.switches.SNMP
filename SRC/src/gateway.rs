@@ -7,8 +7,9 @@
 //! decision 2026-10-30, PLAN-3416.01); it reaches this API same-origin at
 //! `/plugins/snmp/` through Portal-Gateway, which dials `snmp:8140`
 //! (`http_bind` in config.ini) on the compose network. The API knows no vendor:
-//! point `mib_file` at another switch's MIB and `switch_host` at that switch,
-//! and the same binary configures it.
+//! point `mib_file` at another switch's MIB and `switch_mac` at that switch
+//! (`switch_host` is only a hint; the bridge finds where it answers), and the
+//! same binary configures it.
 //!
 //! Routes answer both bare (`/api/schema`) and under the router's prefix
 //! (`/plugins/snmp/api/schema`), so a Caddy `handle` that does not strip the
@@ -126,7 +127,7 @@ pub fn route(app: &App, req: &Request) -> Response {
         ("GET", "/api/config") => Response::json(
             200,
             Json::Obj(vec![
-                ("host".into(), Json::Str(app.snmp.host.clone())),
+                ("host".into(), Json::Str(target(app, None).host)),
                 ("ro".into(), Json::Str(app.snmp.ro.clone())),
                 (
                     "mib".into(),
@@ -150,10 +151,14 @@ pub fn route(app: &App, req: &Request) -> Response {
     }
 }
 
-/// The switch for THIS request: the configured default, host overridden by a
-/// `?host=` query param when present.
+/// The switch for THIS request: where the bridge last found `switch_mac`
+/// answering as itself ([`crate::locate::verified`]), else the config.ini hint,
+/// host overridden by a `?host=` query param when present.
 fn target(app: &App, host: Option<&String>) -> Snmp {
     let mut s = app.snmp.clone();
+    if let Some(found) = crate::locate::verified() {
+        s.host = found;
+    }
     if let Some(h) = host {
         if !h.trim().is_empty() {
             s.host = h.trim().to_string();
