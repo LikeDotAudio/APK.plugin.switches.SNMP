@@ -128,7 +128,8 @@ pub fn route(app: &App, req: &Request) -> Response {
             200,
             Json::Obj(vec![
                 ("host".into(), Json::Str(target(app, None).host)),
-                ("ro".into(), Json::Str(app.snmp.ro.clone())),
+                // NOT the read community: it is a password (config.ini, settings.rs) and
+                // Portal-Gateway exposes this route at /plugins/snmp/api/config.
                 (
                     "mib".into(),
                     Json::Str(
@@ -256,6 +257,23 @@ mod tests {
     }
 
     /// The API answers the schema of the configured MIB and refuses a write to
+    /// The read community is a password: /api/config (exposed through the
+    /// gateway) must never carry it.
+    #[test]
+    fn the_config_answer_never_carries_the_community() {
+        let mib = crate::parse::parse(include_str!("../tests/fixtures/TEG-240WS-MIB-v1.00.mib"));
+        let schema = schema::build(&mib);
+        let settings = Settings::from_ini(crate::settings::CONFIG_INI).unwrap();
+        let mut app = App::new(&settings, &schema);
+        app.snmp.ro = "s3cret-community".into();
+        let get = Request { method: "GET".into(), path: "/plugins/snmp/api/config".into(), query: Default::default(), body: String::new() };
+        let reply = route(&app, &get);
+        assert_eq!(reply.status, 200);
+        let body = String::from_utf8_lossy(&reply.body);
+        assert!(!body.contains("s3cret-community"), "the community leaked: {body}");
+        assert!(!body.contains("\"ro\""), "a ro key is back: {body}");
+    }
+
     /// an object the MIB does not make writable — before any SNMP is sent.
     #[test]
     fn the_schema_is_served_and_a_read_only_write_is_refused() {
