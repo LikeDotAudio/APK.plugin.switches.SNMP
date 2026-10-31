@@ -79,7 +79,7 @@ in it: `SNMP_RO` / `SNMP_RW` from the environment (factory defaults
 |---|---|
 | `GET /` | a JSON note naming the routes and the UI (no page) |
 | `GET /api/schema` | the MIB-derived UI schema |
-| `GET /api/config` | the default switch, RO community and MIB file name |
+| `GET /api/config` | the default switch and MIB file name (never the community: it is a password) |
 | `GET /api/health` | `{"ok":true}` |
 | `GET /api/get?oid=&host=` | one scalar (SNMP GET, RO community) |
 | `GET /api/walk?oid=&host=` | a subtree (SNMP GETNEXT — not GETBULK; see `snmp.rs`) |

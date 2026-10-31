@@ -46,7 +46,7 @@ mosquitto_sub -t 'APK.audio/System/Protocols/snmp/#' -v
 |---|---|
 | `GET /` | JSON note naming the routes and the softapp (no page) |
 | `GET /api/schema` | the MIB-derived UI schema, built once at start |
-| `GET /api/config` | default switch (where the bridge last verified `switch_mac`, else the hint), RO community, MIB file name |
+| `GET /api/config` | default switch (where the bridge last verified `switch_mac`, else the hint) and MIB file name; never the community (a password) |
 | `GET /api/health` | `{"ok":true}` |
 | `GET /api/get?oid=&host=` | one scalar (SNMP GET, RO community) |
 | `GET /api/walk?oid=&host=` | a subtree (GETNEXT) |

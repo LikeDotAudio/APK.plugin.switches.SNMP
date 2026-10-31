@@ -15,11 +15,11 @@ every name the folder has had: `PODS/POD:THICK/LIBRARY/lib:MIB` (2026-09-25),
 
 ## Tested
 
-`cd PODS/POD.THICK/DISCOVERY.Engine/SRC && cargo test -p apkaudio-mib` — 34 lib + 7 real-MIB tests
-(2026-10-30); `cd SRC && cargo test` runs the same standalone through the local `[patch]` that
-`.apk.scripts/plugin_standalone.py --apply` generates. CI: `.github/workflows/ci.yml` calls the SDK's
-`plugin-ci.yml@sdk-v0.5`; a standalone CI run needs the next SDK tag (runner `session`,
-`plugin-volumes.yml`) — publishing tags is the owner's.
+`cd PODS/POD.THICK/DISCOVERY.Engine/SRC && cargo test -p apkaudio-mib` — 38 lib + 7 real-MIB tests;
+`cd SRC && cargo test` runs the same standalone through the local `[patch]` that
+`.apk.scripts/plugin_standalone.py --apply` generates (measured 2026-10-31: 38 + 7 pass). CI:
+`.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.7`, the tag that carries the runner `session`
+and `plugin-volumes.yml` a standalone CI run needs.
 
 ## Shipped
 
@@ -46,7 +46,7 @@ PLUGIN.SNMP is the `snmp` plugin of the shared plugin image (`Plugin-SNMP`, prof
 - **Handoff #52 OID grammar** — `schema.rs`'s text OID tests (`is_child_of`, `best_section`, the product-root LCP, `oid_key`) are now arc-based with LIB.SNMP's rules — fixing a real mis-filing (`1.3.6.1.40` read as a child of `1.3.6.1.4`); test `oids_follow_lib_snmp_s_grammar` pins LIB.SNMP's vectors. Since 2026-10-31 the seams are `apkaudio_snmp::Oid` itself (below).
 - **Handoff #69 CONTRACT_VERSION** — the hard-coded `"0.1.0"` went with `api.rs`; `build.contract_version` is the runner's `apkaudio_contracts::CONTRACT_VERSION` (0.2.0).
 - **Compose volumes** — the copied `apk-audio-logs`/`mac-lookup-cache` block is replaced by `include:` of the engine's `plugin-volumes.yml`; `snmp-state` stays. `docker compose config` byte-identical. `extends: plugin-bridge` — Kept by design (house pattern).
-- **CI pinned** — `plugin-ci.yml@sdk-v0.5`.
+- **CI pinned** — `plugin-ci.yml@sdk-v0.5` (now `@sdk-v0.7`, below).
 - **SDK/contracts audit RP-01 … RP-17** (fix/sdk/P03-plugins-netdev.json), re-checked against HEAD:
   - **RP-01 not on the runner** — done in 03d4ed6 (`apk_plugin_runner::main!` in `bin/apk-snmp.rs`).
   - **RP-02 no SDK deps, detached [workspace]** — done in 03d4ed6 (runner + contracts at `sdk-v0.5`, no `[workspace]`).
@@ -63,3 +63,7 @@ PLUGIN.SNMP is the `snmp` plugin of the shared plugin image (`Plugin-SNMP`, prof
   - **RP-17 not in the engine workspace** — done: the crate side here (no `[workspace]`), the engine half (`members/PLUGIN.SNMP`, Dockerfile net-snmp + MIB) by W02 in DISCOVERY.Engine 464b00d.
 - **LIB.SNMP's `Oid` imported (#52, was waiting on the LIB.SNMP push)** — `apkaudio-snmp = { git = …APK.plugin.protocol.SNMP, tag = "snmp-v0.2.0" }`; `schema.rs`'s `oid`/`starts_with`/`is_child_of`/`oid_key` are `Oid::parse`/`starts_with`/`is_child_of`/`Ord`. The engine resolves it through W02's `[patch."…APK.plugin.protocol.SNMP"] apkaudio-snmp = { path = "members/LIB.SNMP" }`. Verified: `cargo test -p apkaudio-mib` 34 + 7 pass in the workspace and in a standalone clean copy that fetched the tag.
 - **SDK pins at `sdk-v0.7`** — runner, contracts and `plugin-ci.yml` (the peer session's re-pin, carried in this commit).
+
+## Delivered after the audit
+
+- **`/api/config` no longer returns the read community** — the community is a password (`config.ini`, `settings.rs`: never on the bus or in a published file), yet `GET /api/config` answered it as `ro`, and Portal-Gateway exposes that route at `/plugins/snmp/api/config`. `SRC/src/gateway.rs` drops the field (nothing read it); test `the_config_answer_never_carries_the_community` (`fae07ec`). Measured 2026-10-31: `cd SRC && cargo test` 38 + 7 pass.
