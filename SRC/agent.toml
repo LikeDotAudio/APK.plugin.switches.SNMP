@@ -1,0 +1,49 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+#
+# WHAT THIS AGENT IS, compiled into apk-snmp by `manifest = "agent.toml"` in
+# src/bin/apk-snmp.rs (apkaudio_contracts::embedded_manifest!, ROAD-3472 /
+# ROAD-3478). Not read at run time: the image carries the binary, not this file.
+
+[agent]
+name = "snmp"
+kind = "protocol"
+title = "SNMP switch engine (MIB → UI, live gateway, bus bridge)"
+status = "live"
+summary = "Walks one switch, found by its base MAC, through the MIB it is given; publishes every parameter retained under the switch's identity and serves the JSON API the NETWORK.Switch softapp reads and writes through."
+
+[telemetry]
+# GET /status and GET /telemetry on 127.0.0.1:8215. `running` until the first
+# SNMP answer, `serving` after. A PACKET is one net-snmp request the switch
+# ANSWERED (snmpwalk / snmpget / snmpset exiting 0 — src/snmp.rs::run): the
+# bridge's walks and identity reads and the gateway's reads and writes alike.
+# A request that timed out or was refused is not counted.
+# PLUGIN-BRIDGE NETWORKING: this container is on the compose bridge, not the
+# host network, so its 127.0.0.1 is its own and NODE.BareMetal's supervisor
+# cannot reach this port from the host — it reads `unknown` until that is
+# solved. Served anyway, so `docker exec` can ask. APK_TELEMETRY_PORT moves it;
+# 0 turns it off.
+port = 8215
+
+[config]
+# Every key of config.ini's [snmp] that code reads. raise and presence_protocols
+# by apk-plugin-runner (module_raise; presence::settings_from_config, which also
+# reads presence_inactive_after_s); every other key by src/settings.rs
+# Settings::from_ini — presence_inactive_after_s too, as the trust window. A key
+# added there and not here is counted in `unread_config_keys`.
+reads = [
+    "raise",
+    "switch_mac",
+    "switch_seen_on",
+    "switch_host",
+    "mib_file",
+    "poll_s",
+    "snmp_timeout_s",
+    "snmp_retries",
+    "http_bind",
+    "pushlog",
+    "ui_path",
+    "api_path",
+    "presence_protocols",
+    "presence_inactive_after_s",
+]

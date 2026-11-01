@@ -145,6 +145,10 @@ fn run(mut cmd: Command) -> Result<String, String> {
         .output()
         .map_err(|e| format!("{}: {e}", cmd.get_program().to_string_lossy()))?;
     if out.status.success() {
+        // TRAFFIC, counted for the loopback telemetry (ROAD-3478): net-snmp
+        // exits 0 only when the agent answered, so this is one SNMP response
+        // taken off the wire. A timeout or a refusal lands below, uncounted.
+        apk_plugin_runner::loopback::packet_received();
         Ok(String::from_utf8_lossy(&out.stdout).to_string())
     } else {
         let err = String::from_utf8_lossy(&out.stderr);

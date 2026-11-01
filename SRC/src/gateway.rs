@@ -79,6 +79,7 @@ pub fn run_http_agent(_mqtt_host: &str, _mqtt_port: u16) {
         Ok(s) => s,
         Err(why) => {
             eprintln!("🛑 [{MODULE}] {why}");
+            apk_plugin_runner::loopback::fatal(format!("gateway: {why}"));
             return;
         }
     };
@@ -86,6 +87,7 @@ pub fn run_http_agent(_mqtt_host: &str, _mqtt_port: u16) {
         Ok(s) => s,
         Err(why) => {
             eprintln!("🛑 [{MODULE}] {why}");
+            apk_plugin_runner::loopback::fatal(format!("gateway: {why}"));
             return;
         }
     };
@@ -104,6 +106,7 @@ pub fn run_http_agent(_mqtt_host: &str, _mqtt_port: u16) {
     let a = app.clone();
     if let Err(e) = http::serve_with_idle(&settings.http_bind, move |req| route(&a, req), apk_plugin_runner::tick) {
         eprintln!("🛑 [{MODULE}] bind {} failed: {e}", settings.http_bind);
+        apk_plugin_runner::loopback::fatal(format!("gateway: bind {} failed: {e}", settings.http_bind));
     }
 }
 

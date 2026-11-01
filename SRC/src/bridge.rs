@@ -94,6 +94,7 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
         Ok(s) => s,
         Err(why) => {
             eprintln!("🛑 [{MODULE}] {why}");
+            apk_plugin_runner::loopback::fatal(format!("bridge: {why}"));
             return;
         }
     };
@@ -101,6 +102,7 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
         Ok(s) => s,
         Err(why) => {
             eprintln!("🛑 [{MODULE}] {why}");
+            apk_plugin_runner::loopback::fatal(format!("bridge: {why}"));
             return;
         }
     };
@@ -139,7 +141,8 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
     );
 
     let publish = |topic: &str, payload: Vec<u8>, retain: bool| -> bool {
-        client.try_publish(topic, rumqttc::QoS::AtMostOnce, retain, payload).is_ok()
+        // Counted (ROAD-3478): a refusal is a publish_failure, not silence.
+        apk_plugin_runner::loopback::published(client.try_publish(topic, rumqttc::QoS::AtMostOnce, retain, payload).is_ok())
     };
 
     let mut cache: HashMap<String, String> = HashMap::new();
