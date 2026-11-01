@@ -20,8 +20,9 @@ summary = "Walks one switch, found by its base MAC, through the MIB it is given;
 # A request that timed out or was refused is not counted.
 # PLUGIN-BRIDGE NETWORKING: this container is on the compose bridge, not the
 # host network, so its 127.0.0.1 is its own and NODE.BareMetal's supervisor
-# cannot reach this port from the host — it reads `unknown` until that is
-# solved. Served anyway, so `docker exec` can ask. APK_TELEMETRY_PORT moves it;
+# cannot reach this port from the host — it reads the counters in this
+# plugin's own incoming/telemetry tick instead (agent_supervision
+# serving_from_tick). Served anyway, so `docker exec` can ask. APK_TELEMETRY_PORT moves it;
 # 0 turns it off.
 port = 8215
 
