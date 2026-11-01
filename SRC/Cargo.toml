@@ -33,7 +33,7 @@ apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", ta
 apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.0" }
 # The house OID grammar (LIB.SNMP). In the monorepo the engine's [patch]
 # points it back at members/LIB.SNMP.
-apkaudio-snmp = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.SNMP", tag = "snmp-v0.3.0" }
+apkaudio-snmp = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.SNMP", tag = "snmp-v2.0.0" }
 # 0.24, the runner's: a second rumqttc in the image is a second TLS stack.
 rumqttc = "0.24"
 
