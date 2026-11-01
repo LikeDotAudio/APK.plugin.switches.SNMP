@@ -23,7 +23,7 @@
 # (`schema::Json`) need no crate but LIB.SNMP's `Oid` (the house OID grammar).
 [package]
 name = "apkaudio-mib"
-version = "0.2.0"
+version = "2.0.0"
 edition = "2024"
 description = "MIB-driven switch configuration engine: MIB → UI schema, live SNMP gateway, SNMP → MQTT bridge"
 
