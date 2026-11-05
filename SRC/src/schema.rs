@@ -322,6 +322,72 @@ fn product_root(mib: &Mib) -> (String, String) {
     best.unwrap_or((String::new(), lcp))
 }
 
+// ── the front-panel ports ──────────────────────────────────────────────────
+//
+// ROAD-3518. The bridge walks only the MIB's own subtree, so MIB-II ifNumber is
+// never on the bus (and would count VLAN and CPU interfaces too). The port
+// count is the number of rows of the MIB's PORT TABLE: the table indexed by
+// one column the MIB documents as the interface (ifIndex, or 1..ifNumber).
+// Those two words are MIB-II's own names, the wire's vocabulary, not a device
+// list; a MIB that documents its ports otherwise is named by `port_table` in
+// config.ini.
+
+/// How strongly a table's one index column says it is the port: 0 = it
+/// "correlates to ifIndex", 1 = it ranges over "ifNumber"; `None` = not a port
+/// table (no index, or more than one).
+fn port_rank(grid: &Grid) -> Option<u8> {
+    let mut index = grid.columns.iter().filter(|c| c.is_index);
+    let (Some(only), None) = (index.next(), index.next()) else { return None };
+    let says = only.description.to_ascii_lowercase();
+    if says.contains("ifindex") {
+        Some(0)
+    } else if says.contains("ifnumber") {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// The table whose rows are the front-panel ports: the one `named`
+/// (config.ini `port_table`) when given, else the best-documented port table
+/// ([`port_rank`]), the first in OID order on a tie. `Err` when `named` names
+/// no table of this MIB; `Ok(None)` when the MIB documents none.
+pub fn port_table<'a>(schema: &'a UiSchema, named: Option<&str>) -> Result<Option<&'a Grid>, String> {
+    let grids = schema.sections.iter().flat_map(|s| s.grids.iter());
+    if let Some(name) = named {
+        return grids
+            .clone()
+            .find(|g| g.name == name)
+            .map(Some)
+            .ok_or_else(|| format!("port_table = {name} names no table of {}", schema.module));
+    }
+    Ok(grids
+        .filter_map(|g| port_rank(g).map(|r| (r, oid_key(&g.oid), g)))
+        .min_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)))
+        .map(|(_, _, g)| g))
+}
+
+/// How many rows of `grid` a walk answered: the distinct row indices under
+/// any of its columns (`<column>.<index…>`), so a MIB whose index column is
+/// not-accessible still counts its rows from the others.
+pub fn port_rows<'a>(grid: &Grid, walked: impl IntoIterator<Item = &'a str>) -> usize {
+    let columns: Vec<Oid> = grid.columns.iter().filter_map(|c| oid(&c.oid)).collect();
+    let mut rows: std::collections::BTreeSet<Vec<u32>> = std::collections::BTreeSet::new();
+    for text in walked {
+        let Some(o) = oid(text) else { continue };
+        for c in &columns {
+            match o.strip_prefix(c) {
+                Some(index) if !index.is_empty() => {
+                    rows.insert(index.to_vec());
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    rows.len()
+}
+
 // ── OID grammar ────────────────────────────────────────────────────────────
 //
 // ARC BY ARC, NEVER BY TEXT, through LIB.SNMP's `Oid` (the house grammar):

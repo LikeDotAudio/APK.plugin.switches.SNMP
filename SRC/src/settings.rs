@@ -43,6 +43,10 @@ pub struct Settings {
     pub pushlog: String,
     pub ui_path: String,
     pub api_path: String,
+    /// The MIB table whose rows are the front-panel ports, when the MIB does
+    /// not document one by ifIndex / ifNumber ([`crate::schema::port_table`]).
+    /// `None` (the key left empty): the schema decides.
+    pub port_table: Option<String>,
 }
 
 /// The text the runner published: `APK_PLUGIN_CONFIG`'s file when one is named
@@ -147,6 +151,12 @@ impl Settings {
                 v
             },
             api_path: under_prefix("api_path")?,
+            port_table: keys
+                .iter()
+                .rev()
+                .find(|(k, _)| k == "port_table")
+                .map(|(_, v)| v.clone())
+                .filter(|v| !v.is_empty()),
         })
     }
 
@@ -197,6 +207,10 @@ mod tests {
         // LOOSE-snmp-switch-by-mac: the switch is its MAC; the address a hint.
         assert_eq!(s.switch_mac, "00:14:d1:1e:a0:5f");
         assert_eq!(s.switch_seen_on, "APK.audio/System/Protocols/+/Device/+");
+        // ROAD-3518: the TEG-240WS MIB documents its port table, so none is named.
+        assert_eq!(s.port_table, None);
+        let named = CONFIG_INI.replace("port_table =", "port_table = configPortTable");
+        assert_eq!(Settings::from_ini(&named).unwrap().port_table.as_deref(), Some("configPortTable"));
     }
 
     #[test]

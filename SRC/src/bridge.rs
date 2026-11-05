@@ -51,6 +51,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub const DEVICE_HEAD: &str = "Device";
 /// The switch's own description beside its parameters.
 pub const DESCRIBE_LEAF: &str = "_describe";
+/// How many front-panel ports the switch has, beside `_describe` (ROAD-3518):
+/// the rows of the MIB's port table ([`schema::port_table`]) the last walk
+/// answered. Not published when the MIB names no port table.
+pub const PORT_COUNT_LEAF: &str = "port_count";
 
 /// `APK.audio/System/Protocols/snmp/Device/<device>` — the prefix the runner's
 /// presence tracker keeps its link and identity leaves under, and the parent
@@ -72,9 +76,14 @@ pub fn describe_topic(device_id: &str) -> Result<String, TopicError> {
     topics::protocols(MODULE, &[DEVICE_HEAD, &topics::sanitize_segment(device_id), DESCRIBE_LEAF])
 }
 
+/// `…/Device/<device>/port_count`.
+pub fn port_count_topic(device_id: &str) -> Result<String, TopicError> {
+    topics::protocols(MODULE, &[DEVICE_HEAD, &topics::sanitize_segment(device_id), PORT_COUNT_LEAF])
+}
+
 /// The switch's self-description: which MIB, where it answers, what is
 /// writable, and where its parameters are.
-fn describe(schema: &UiSchema, device_id: &str, answers_at: &str, writable: usize) -> String {
+fn describe(schema: &UiSchema, device_id: &str, answers_at: &str, writable: usize, port_table: Option<&str>) -> String {
     let read_topic = device_root(device_id).map(|r| format!("{r}/<oid with _ for .>")).unwrap_or_default();
     schema::Json::Obj(vec![
         ("plugin".into(), schema::Json::Str(MODULE.into())),
@@ -84,6 +93,7 @@ fn describe(schema: &UiSchema, device_id: &str, answers_at: &str, writable: usiz
         ("rootOid".into(), schema::Json::Str(schema.root_oid.clone())),
         ("writable".into(), schema::Json::Num(writable as i64)),
         ("readTopic".into(), schema::Json::Str(read_topic)),
+        ("portTable".into(), port_table.map_or(schema::Json::Null, |t| schema::Json::Str(t.into()))),
     ])
     .to_pretty()
 }
@@ -107,6 +117,15 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
         }
     };
     let writable = crate::write::collect_writables(&schema).len();
+    // The table whose rows are the ports (ROAD-3518). A `port_table` the MIB
+    // does not have is said once and loudly; no count is then published.
+    let port_table = match schema::port_table(&schema, settings.port_table.as_deref()) {
+        Ok(found) => found.cloned(),
+        Err(why) => {
+            eprintln!("⚠️ [{MODULE}] {why}; no port_count is published");
+            None
+        }
+    };
     let mut snmp = settings.snmp();
     let wanted = settings.switch_mac.clone();
 
@@ -211,7 +230,19 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
                 }
                 if !described {
                     if let Ok(topic) = describe_topic(device_id) {
-                        described = publish(&topic, describe(&schema, device_id, at, writable).into_bytes(), true);
+                        let table = port_table.as_ref().map(|g| g.name.as_str());
+                        described = publish(&topic, describe(&schema, device_id, at, writable, table).into_bytes(), true);
+                    }
+                }
+                if let Some(grid) = &port_table {
+                    let ports = schema::port_rows(grid, vbs.iter().map(|vb| vb.oid.as_str())).to_string();
+                    // Cached under its leaf name, which no OID can collide with.
+                    if ports != "0" && cache.get(PORT_COUNT_LEAF) != Some(&ports) {
+                        if let Ok(topic) = port_count_topic(device_id) {
+                            if publish(&topic, ports.clone().into_bytes(), true) {
+                                cache.insert(PORT_COUNT_LEAF.into(), ports);
+                            }
+                        }
                     }
                 }
                 let count = vbs.len();
@@ -284,14 +315,19 @@ mod tests {
             describe_topic(id).unwrap(),
             "APK.audio/System/Protocols/snmp/Device/snmp_00_1b_21_3a_4f_5e/_describe"
         );
+        assert_eq!(
+            port_count_topic(id).unwrap(),
+            "APK.audio/System/Protocols/snmp/Device/snmp_00_1b_21_3a_4f_5e/port_count"
+        );
     }
 
     #[test]
     fn the_description_publishes_no_community() {
         let mib = crate::parse::parse(include_str!("../tests/fixtures/TEG-240WS-MIB-v1.00.mib"));
         let schema = crate::schema::build(&mib);
-        let text = describe(&schema, "snmp:00:1b:21:3a:4f:5e", "44.44.44.155", 3);
+        let text = describe(&schema, "snmp:00:1b:21:3a:4f:5e", "44.44.44.155", 3, Some("configPortTable"));
         assert!(text.contains("\"deviceId\""), "{text}");
         assert!(!text.to_lowercase().contains("private"), "{text}");
+        assert!(text.contains("\"portTable\": \"configPortTable\""), "{text}");
     }
 }

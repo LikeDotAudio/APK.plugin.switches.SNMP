@@ -38,6 +38,7 @@ reads = [
     "switch_seen_on",
     "switch_host",
     "mib_file",
+    "port_table",
     "poll_s",
     "snmp_timeout_s",
     "snmp_retries",
