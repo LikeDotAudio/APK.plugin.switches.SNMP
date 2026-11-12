@@ -69,5 +69,12 @@ PLUGIN.SNMP is the `snmp` plugin of the shared plugin image (`Plugin-SNMP`, prof
 - **`/api/config` no longer returns the read community** — the community is a password (`config.ini`, `settings.rs`: never on the bus or in a published file), yet `GET /api/config` answered it as `ro`, and Portal-Gateway exposes that route at `/plugins/snmp/api/config`. `SRC/src/gateway.rs` drops the field (nothing read it); test `the_config_answer_never_carries_the_community` (`fae07ec`). Measured 2026-10-31: `cd SRC && cargo test` 38 + 7 pass.
 - **SDK `sdk-v0.9`** (PLAN-3432.01) — `SRC/Cargo.toml` takes the SDK at `tag = "sdk-v0.9"`; `.github/workflows/ci.yml` calls `plugin-ci.yml@sdk-v0.9`; LIB.SNMP at `snmp-v0.3.0` (each released on `sdk-v0.9`). Verified 2026-10-31: the tree alone (`git archive`, no `.cargo` patch) against GitHub, `cargo test --workspace --locked` in `SRC` — 45 pass; one `apkaudio-contracts` in the lock.
 
+## Delivered 2026-11-11 – 2026-11-12
+
+From this repository's own commits (the commit message is the record):
+
+- pin sdk-v2.4 and the providers re-released on it (ROAD-3731: contracts 2.4.0 published) (`415ff6d`)
+- ROAD-3731: error/warn prints go through apk_plugin_runner::elog! (8 lines) so they reach System/Log/<token>/<level> (`05f6a2b`)
+
 ## Releases
 - **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — on `sdk-v2.0` (contracts 2.0.0); every manifest says 2.0.0; GitHub release `v2.0.0`.
