@@ -75,6 +75,7 @@ From this repository's own commits (the commit message is the record):
 
 - pin sdk-v2.4 and the providers re-released on it (ROAD-3731: contracts 2.4.0 published) (`415ff6d`)
 - ROAD-3731: error/warn prints go through apk_plugin_runner::elog! (8 lines) so they reach System/Log/<token>/<level> (`05f6a2b`)
+- wiki: lanes, README and smoke result refreshed (wiki.py + smoke.py) (`1adc28c`)
 
 ## Releases
 - **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — on `sdk-v2.0` (contracts 2.0.0); every manifest says 2.0.0; GitHub release `v2.0.0`.
