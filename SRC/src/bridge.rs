@@ -103,7 +103,7 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
     let settings = match Settings::load() {
         Ok(s) => s,
         Err(why) => {
-            eprintln!("🛑 [{MODULE}] {why}");
+            apk_plugin_runner::elog!(error, "🛑 [{MODULE}] {why}");
             apk_plugin_runner::loopback::fatal(format!("bridge: {why}"));
             return;
         }
@@ -111,7 +111,7 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
     let schema = match crate::gateway::load_schema(&settings.mib_file) {
         Ok(s) => s,
         Err(why) => {
-            eprintln!("🛑 [{MODULE}] {why}");
+            apk_plugin_runner::elog!(error, "🛑 [{MODULE}] {why}");
             apk_plugin_runner::loopback::fatal(format!("bridge: {why}"));
             return;
         }
@@ -122,7 +122,7 @@ pub fn run_bridge_agent(mqtt_host: &str, mqtt_port: u16) {
     let port_table = match schema::port_table(&schema, settings.port_table.as_deref()) {
         Ok(found) => found.cloned(),
         Err(why) => {
-            eprintln!("⚠️ [{MODULE}] {why}; no port_count is published");
+            apk_plugin_runner::elog!(warn, "⚠️ [{MODULE}] {why}; no port_count is published");
             None
         }
     };

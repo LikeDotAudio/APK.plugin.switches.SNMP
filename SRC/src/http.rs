@@ -94,7 +94,7 @@ where
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(IDLE_EVERY),
             Err(e) => {
-                eprintln!("http: accept failed: {e}");
+                apk_plugin_runner::elog!(warn, "http: accept failed: {e}");
                 std::thread::sleep(IDLE_EVERY);
             }
         }

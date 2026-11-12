@@ -191,7 +191,7 @@ pub fn confirmed_write(
     if let Err(e) = file.write_all(line.as_bytes()) {
         // The switch already changed (or refused); say so loudly — the record
         // is the thing that was lost, and that must not be silent.
-        eprintln!("🛑 [snmp] PUSH LOG WRITE FAILED for {oid} on {}: {e}", snmp.host);
+        apk_plugin_runner::elog!(error, "🛑 [snmp] PUSH LOG WRITE FAILED for {oid} on {}: {e}", snmp.host);
     }
     outcome.map(|read_back| Written { old_value, read_back })
 }
