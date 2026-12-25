@@ -27,7 +27,7 @@ The OID must be writable in the schema (`SRC/src/write.rs:74`). The plugin adds 
 
 | Topic | Direction | Retained | Payload | Kept by |
 |---|---|---|---|---|
-| `Device/<deviceId>/<oid>` | publish | yes, on change | one value | `SRC/src/bridge.rs:102` |
+| `Device/<deviceId>/<oid>` | publish | yes, on change | one value | `SRC/src/bridge.rs:67`, `:249` |
 | `Device/<deviceId>/_describe`, `/port_count` | publish | yes | description, port count | `SRC/src/bridge.rs:53` |
 | `switch_seen_on`, shipped `APK.audio/System/Protocols/+/Device/+` (an absolute filter) | subscribe | | device records whose `mac` is `switch_mac`, `status` `online`; `ip` gives the address | `SRC/src/bridge.rs:178`, `SRC/config.ini` |
 
@@ -64,6 +64,60 @@ The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). Th
 | Loopback telemetry | `GET /status` and `GET /telemetry` on `127.0.0.1:8215`; `APK_TELEMETRY_PORT` moves it, `0` turns it off | `agent.toml` `[telemetry]`, `DISCOVERY.Engine/SRC/RUNNER/src/loopback.rs:53` |
 | Presence, retained | `APK.audio/Discovery/…/{deviceId}`: the status of each device | `DISCOVERY.Engine/SRC/RUNNER/src/presence/mod.rs:3` |
 
+## HTTP answers
+
+All under `SRC/src/`. There is no authentication on any route. Replies carry `Cache-Control: no-store` and `Connection: close`.
+
+| Route | Reply | Errors | Kept by |
+|---|---|---|---|
+| `/api/config` | `{host, mib}` (`mib` is the file name) | | `gateway.rs:130` |
+| `/api/get` | `{value}` | 400 `{error}` without `oid`; 502 | `gateway.rs:174` |
+| `/api/walk` | `[{oid, value}]` | 400; 502 | `gateway.rs:185` |
+| `POST /api/set` | body `{oid, value, host?, widget?}` as flat JSON; reply `{ok, value, old_value, logged}` | 400 (missing field, read-only widget, OID not writable); 503 when the push log cannot open; 502 | `gateway.rs:207` |
+| any other | | `GET` 404, other methods 405 | `gateway.rs:153` |
+
+The `?host=` query or `host` field overrides the found switch address (`gateway.rs:161`).
+
+## UI schema (`GET /api/schema`, `mib-schema --json`)
+
+`{schemaVersion: 1, module, rootName, rootOid, sections[]}`. A section has `id`, `title`, `oid`, `fields[]`, `grids[]`; a grid has `name`, `oid`, `title`, `help`, `columns[]`. A field has `name`, `oid`, `label`, `widget`, `access`, `writable`, and when present `options[{label, value}]`, `index`, `default`, `help` (`SRC/src/schema.rs:639`). Widgets: `text`, `text-ro`, `number`, `number-ro`, `select`, `badge`, `toggle`, `ip`, `mac`, `counter`, `portlist`, `raw` (`SRC/src/schema.rs:45`).
+
+`_describe` payload: `plugin`, `deviceId`, `module`, `address`, `rootOid`, `writable`, `readTopic`, `portTable` (`SRC/src/bridge.rs:86`).
+
+## SNMP side
+
+| Item | Contract | Kept by |
+|---|---|---|
+| Tools | `snmpget`, `snmpwalk`, `snmpset` with `-v2c -c <community> -t <s> -r <n>`; the community is an argument of the child process | `SRC/src/snmp.rs:49` |
+| Set type letters | `number`, `select`, `toggle` = `i`; `text` = `s`; `ip` = `a`; `portlist` = `x` | `SRC/src/snmp.rs:127` |
+| Identity OIDs | `1.3.6.1.2.1.1.1.0`, `…1.5.0`, `1.3.6.1.2.1.47.1.1.1.1.11.1`, `1.3.6.1.2.1.17.1.1.0`, `1.3.6.1.2.1.2.2.1.6` | `SRC/src/identity.rs:28` |
+| Presence | protocol `snmp`, class `Network Switch`; a switch with no serial and no base MAC is not published | `SRC/src/identity.rs:79` |
+
+## Configuration rules
+
+`poll_s` and `snmp_timeout_s` must be above 0; `http_bind` must be `address:port`; `switch_seen_on` must start with `APK.audio/` and have no `#`; `ui_path` must be an absolute path and `api_path` must be under `/plugins/snmp/`; `port_table` may be empty (`SRC/src/settings.rs:105`). `raise` is read by the runner.
+
+## Container and build
+
+| Item | Contract | Kept by |
+|---|---|---|
+| Compose | project `apk-audio`, service `snmp`, container `Plugin-SNMP`, profile `switches`, extends `plugin-bridge`, command `apk-snmp` | `Docker/docker-compose.yml` |
+| Labels | `audio.apk.raise` = `compose`, `audio.apk.serves`, `audio.apk.purpose` (`.what`, `.why`), `audio.apk.endpoint.1`, `apk.audio.role` = `switch-console` | `Docker/docker-compose.yml` |
+| Environment | `SNMP_RO`, `SNMP_RW` | `Docker/docker-compose.yml` |
+| Volume | `snmp-state` | `Docker/docker-compose.yml` |
+| CI | reusable workflow `APK.plugin.SDK/.github/workflows/plugin-ci.yml@sdk-v2.5` | `.github/workflows/ci.yml` |
+
+## Self-test checks
+
+Names in the report, kept by `SRC/src/self_test.rs`: `landing_spots_build`, `config_section_still_names_this_module`, `the_compiled_in_config_parses`, `device_topics_build`. The exported entry is `self_test_json(depth_word)`.
+
+## Log lines and problem records (shared runner)
+
+| Topic | Retained | Content | Kept by (engine tree) |
+|---|---|---|---|
+| `APK.audio/System/Log/snmp/{level}` | no | contract `LogLine` | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:5`, `:273` |
+| `APK.audio/System/Problems/snmp/{key}` | yes, cleared when the fault ends | contract `ProblemRecord` | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:177`, `:185` |
+
 ## Names in the source that are not contracts
 
 The source holds these names. Each one is not a contract, for the reason given.
@@ -73,5 +127,15 @@ The source holds these names. Each one is not a contract, for the reason given.
 | `APK.audio/System/Protocols/snmp/Device/snmp_00_1b_21_3a_4f_5e` | `SRC/src/bridge.rs:308` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
 | `APK.audio/System/Protocols/snmp/Device/snmp_00_1b_21_3a_4f_5e/1_3_6_1_4_1_28866_2_11_22_1_2_0` | `SRC/src/bridge.rs:312` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/<protocol>/Device/<device path>` |
 | `APK.audio/Discovery/ping/ping` | `SRC/src/locate.rs:120` | test value in unit test code: instance of pattern `APK.audio/Discovery/{protocol}/{deviceId}`; full value `APK.audio/Discovery/ping/ping:00:14:D1:1E:A0:5F` |
+
+## Audit coverage
+
+Line-by-line contract audit. Blank lines, punctuation-only lines, comment lines, Rust `use` lines and `#[cfg(test)]` modules were filtered out before reading; their contents are not audited.
+
+Read: `Docker/docker-compose.yml`, `.github/workflows/ci.yml`, `SRC/Cargo.toml`, `agent.toml`, `config.ini`, `src/bin/apk-snmp.rs`, `bin/mib-schema.rs`, `bridge.rs`, `gateway.rs`, `http.rs`, `identity.rs`, `lib.rs`, `locate.rs`, `parse.rs`, `schema.rs`, `self_test.rs`, `settings.rs`, `snmp.rs`, `write.rs`, `tests/real_mib.rs`.
+
+Not read: `README.md` and other `Documentation/` pages, lock files, pictures, binary and MIB fixtures, `.gitignore`.
+
+The runner line references under `DISCOVERY.Engine/SRC/RUNNER/` belong to another repository. Only those lines and their neighbours were checked, not that whole source.
 
 *Part of APK.audio. MIT Licence.*
