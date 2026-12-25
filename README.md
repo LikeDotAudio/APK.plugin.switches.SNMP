@@ -1,5 +1,7 @@
 # PLUGIN.SNMP — `apkaudio-mib`
 
+**Documentation:** [Manual](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/MANUAL.md) · [Contracts](Documentation/%F0%9F%A4%9DStandards%20and%20Protocols/CONTRACTS.md) · [Character](Documentation/%F0%9F%8F%9BPhilosophy/CHARACTER.md) · [Development ideas](Documentation/%F0%9F%92%A1Notes%20and%20Ideas/DEVELOPMENT-IDEAS.md)
+
 The SNMP switch plugin: the MIB engine, the live SNMP gateway, the API and the
 container. It turns a switch's **SNMP MIB** into the **UI schema that configures
 it**, and reads and writes the switch over SNMP.
@@ -27,7 +29,7 @@ code names a vendor; TEG-240WS is only the first fixture.
 | **Crate** | `apkaudio-mib` 0.2.0 — a plugin on `apk-plugin-runner` (DISCOVERY.Engine member `members/PLUGIN.SNMP`); the MIB engine needs no crate but LIB.SNMP's `Oid` |
 | **Library** | `parse::parse(src) -> Mib`, `schema::build(&Mib) -> UiSchema`, `UiSchema::to_json()`, `snmp::Snmp`, `http` |
 | **Binaries** | `mib-schema <file.mib> [--outline\|--model\|--json]` · `apk-snmp` (the container entry: bridge + gateway agents) |
-| **Tests** | 37 lib + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (`cargo test -p apkaudio-mib` in `DISCOVERY.Engine/SRC`, or `cd SRC && cargo test`) |
+| **Tests** | 37 lib + 7 against the real `tests/fixtures/TEG-240WS-MIB-v1.00.mib` (`cargo test -p apkaudio-mib` in `DISCOVERY.Engine/SRC`, or `cd SRC && cargo test`). The vendor MIB is git-ignored: a fresh clone needs a local copy before those 7 tests compile |
 | **Proven live** | GET / WALK / SET against TEG-240WS (MAC 00:14:D1:1E:A0:5F, `switch_mac` in config.ini), a DHCP lease: 44.44.44.155 at first, 44.44.44.161 since 2026-10-31 — found by its MAC in the `ping` sweep's records, `switch_host` only a hint |
 
 ## The mapping (mechanical, so it generalises)
@@ -115,7 +117,7 @@ the diff and the "are you sure" — is the softapp's `mibSet` confirm.
   `APK.audio/System/Protocols/snmp/Device/<deviceId>/<oid>`, only when its value
   CHANGED. `<deviceId>` is the switch's serial or base MAC (`src/identity.rs`),
   never its address. A `_describe` doc sits at `…/Device/<deviceId>/_describe`.
-- **No write path** — the bridge subscribes to nothing (owner decision
+- **No write path** — the bridge subscribes to no command topic, only to the discovery records in `switch_seen_on` (owner decision
   2026-10-30, LOOSE-snmp-bus-set). A write is `POST /api/set`, after the
   softapp shows a person the diff; the poll then republishes the new value.
 - **Self-description** — the runner's `incoming/api`, `config` and
