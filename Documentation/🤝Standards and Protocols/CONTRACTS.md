@@ -29,13 +29,13 @@ The OID must be writable in the schema (`SRC/src/write.rs:74`). The plugin adds 
 |---|---|---|---|---|
 | `Device/<deviceId>/<oid>` | publish | yes, on change | one value | `SRC/src/bridge.rs:102` |
 | `Device/<deviceId>/_describe`, `/port_count` | publish | yes | description, port count | `SRC/src/bridge.rs:53` |
-| `switch_seen_on` filter | subscribe | | discovery records that give the address | `SRC/src/bridge.rs:178` |
+| `switch_seen_on`, shipped `APK.audio/System/Protocols/+/Device/+` (an absolute filter) | subscribe | | device records whose `mac` is `switch_mac`, `status` `online`; `ip` gives the address | `SRC/src/bridge.rs:178`, `SRC/config.ini` |
 
 The bridge subscribes to no command topic.
 
 ## Configuration (`config.ini`, `[snmp]`)
 
-`switch_mac`, `switch_seen_on`, `switch_host`, `mib_file`, `port_table`, `poll_s` 15, `snmp_timeout_s` 2, `snmp_retries` 1, `http_bind` `0.0.0.0:8140`, `pushlog`, `ui_path`, `api_path`, `presence_protocols`, `presence_inactive_after_s` 300. `APK_PLUGIN_CONFIG` replaces the file (`SRC/src/settings.rs:57`). Communities come from `SNMP_RO` and `SNMP_RW`.
+`switch_mac`, `switch_seen_on`, `switch_host`, `mib_file`, `port_table`, `poll_s` 15, `snmp_timeout_s` 2, `snmp_retries` 1, `http_bind` `0.0.0.0:8140`, `pushlog`, `ui_path`, `api_path`, `presence_protocols`, `presence_inactive_after_s` 300. `APK_PLUGIN_CONFIG` replaces the file (`SRC/src/settings.rs:57`). Communities come from `SNMP_RO` and `SNMP_RW`, default `public` and `private` (`SRC/src/settings.rs:68-72`). The compose file fills them from `APK_SNMP_RO` and `APK_SNMP_RW`. The push log is on the volume `snmp-state` (`/var/lib/apkaudio/snmp`, `Docker/docker-compose.yml`).
 
 ## Command line
 
